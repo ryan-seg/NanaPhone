@@ -51,6 +51,7 @@ async function postSystemFamilyChatAlert(text) {
 
 function evaluateNanaBatteryChatAlerts() {
   if (role !== 'nana' || batteryAlertTxInFlight) return;
+  if (NanaCore.isTelemetryPaused?.()) return;
   if (!firebaseConnected || !state.settingsLoaded || !alertsLoaded || !prevPresenceReady) return;
   if (settings.batteryChatAlertsEnabled === false) {
     bootAbruptDeathChecked = true;
@@ -146,6 +147,7 @@ function evaluateNanaBatteryChatAlerts() {
 
 function evaluateFamilyBatteryChatAlerts() {
   if (role !== 'family' || batteryAlertTxInFlight) return;
+  if (NanaCore.isTelemetryPaused?.()) return;
   if (!state.settingsLoaded || !alertsLoaded) return;
   if (settings.batteryChatAlertsEnabled === false) return;
 
@@ -163,7 +165,8 @@ function evaluateFamilyBatteryChatAlerts() {
   const alerts = state.alertsSnap || {};
 
   // 1. Tablet is sustainably offline with dead/critically low unplugged battery
-  if (isOffline && sustainedDeadOffline && batt !== null && !charging && (batt <= 6 || (batt <= 14 && silenceSec > 600))) {
+  // Must have been seen AFTER the last back-online alert so a stale/frozen 0% presence never re-fires
+  if (isOffline && sustainedDeadOffline && lastSeenMs > Number(alerts.backOnlineSentAt || 0) && batt !== null && !charging && (batt <= 6 || (batt <= 14 && silenceSec > 600))) {
     if (!alerts.batteryOutActive && (now - (Number(alerts.backOnlineSentAt) || 0) > 300000)) {
       batteryAlertTxInFlight = true;
       let shouldPost = false;
