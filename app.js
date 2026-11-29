@@ -1479,6 +1479,21 @@ function showFamilyUpdatePromptModal() {
 onValue(refs.callState, snap => {
   const data = snap.val();
   if (!data) return;
+
+  // Self-heal abandoned/stale ringing states (e.g. caller closed browser or tablet ran out of battery mid-ring)
+  if (data.status === 'ringing_nana' || data.status === 'calling_family') {
+    const maxRingMs = Math.max(90000, ((Number(settings.ringDurationSec) || 60) + 30) * 1000);
+    const ts = Number(data.timestamp || 0);
+    if (!ts || (Date.now() - ts) > maxRingMs) {
+      runTransaction(refs.callState, cur => {
+        if (!cur || cur.status === 'idle') return cur;
+        if (Number(cur.timestamp || 0) !== ts) return;
+        return { status: 'idle', timestamp: Date.now() };
+      }).catch(() => {});
+      return;
+    }
+  }
+
   const prevStatus = state.currentState;
   const prevTargetId = state.callSnap?.targetId;
   state.callSnap = data;
