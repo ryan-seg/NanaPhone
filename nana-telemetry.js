@@ -1245,6 +1245,22 @@ function formatDurationAgo(timestampMs) {
   return `${days}d ${hrs % 24}h ago`;
 }
 
+function isCallStateStale(callSnap, isOffline = false, silenceSec = 0) {
+  const st = callSnap?.status || 'idle';
+  if (st === 'idle') return true;
+  const ts = Number(callSnap?.timestamp || 0);
+  const ageMs = ts > 0 ? Math.max(0, Date.now() - ts) : Infinity;
+  if (st === 'ringing_nana' || st === 'calling_family') {
+    const maxRingMs = Math.max(90000, ((Number(settings.ringDurationSec) || 60) + 30) * 1000);
+    if (ageMs > maxRingMs) return true;
+    if (isOffline && ageMs > 20000) return true;
+  } else if (st === 'connected') {
+    if (ageMs > 4 * 60 * 60 * 1000) return true;
+    if (isOffline && silenceSec > 180) return true;
+  }
+  return false;
+}
+
 function getSimpleNanaStatusSummary() {
   const p = state.presenceSnap || {};
   const now = Date.now();
@@ -1256,7 +1272,7 @@ function getSimpleNanaStatusSummary() {
   const charging = !!p.isCharging;
 
   const st = state.callSnap?.status || 'idle';
-  if (st !== 'idle') {
+  if (st !== 'idle' && !isCallStateStale(state.callSnap, isOffline, silenceSec)) {
     const otherId = state.callSnap.callerId === 'nana' ? state.callSnap.targetId : state.callSnap.callerId;
     const withName = esc(FAMILY_NAMES[otherId] || state.callSnap.callerName || 'Family');
     return {
@@ -1346,12 +1362,17 @@ export function updateFamilyPresenceBanner() {
 
   card.innerHTML = `<div style="font-size:1.05rem;font-weight:900;color:#fef08a;margin-bottom:2px;">${summary.text}</div><span class="fam-touch-batt-line" style="color:#cbd5e1;font-size:0.9rem;">${touchText}${battText}</span>${todayLineHtml}<br>${tgStatus}`;
 
+  const lastAliveMs = Math.max(Number(p.lastPing || 0), Number(p.lastConnectedAt || 0));
+  const lastSeenMs = Math.max(lastAliveMs, Number(p.disconnectedAt || 0), Number(p.appStateChangedAt || 0));
+  const silenceSec = lastSeenMs ? Math.floor((Date.now() - (lastAliveMs || lastSeenMs)) / 1000) : 0;
+  const isOffline = (p.online === false) || (lastAliveMs > 0 && silenceSec > 75);
   const st = state.callSnap?.status || 'idle';
+  const activeCall = st !== 'idle' && !isCallStateStale(state.callSnap, isOffline, silenceSec);
   if (ringBtn) {
-    const otherId = st !== 'idle'
+    const otherId = activeCall
       ? (state.callSnap.callerId === 'nana' ? state.callSnap.targetId : state.callSnap.callerId)
       : null;
-    const busyOtherCall = st !== 'idle' && (!otherId || otherId !== activeFamilyMember?.id);
+    const busyOtherCall = activeCall && (!otherId || otherId !== activeFamilyMember?.id);
     ringBtn.disabled = !settings.callingEnabled || busyOtherCall;
   }
   hooks.updateFamilyVideoStatus?.();
