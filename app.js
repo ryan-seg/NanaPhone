@@ -2,7 +2,7 @@ import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
 } from "./nana-core.js?v=2.9.6";
 import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.6";
-import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.7";
+import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.8";
 
 const {
   CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
@@ -300,11 +300,11 @@ window.openPatienceScreen = () => {
       simpleModal: true,
       relaxedDeal: settings.patienceRelaxedDeal !== false,
       autoHintEnabled: settings.patienceAutoHint !== false,
-      unlockMode: settings.patienceUnlockMode || 'auto',
+      unlockMode: '1_only',
       hintBehavior: settings.patienceHintBehavior || 'stay',
       hintAutoMoveCount: Number(settings.patienceHintAutoMoveCount ?? 3) || 3,
       highlightValidDrops: settings.patienceHighlightDrops !== false,
-      lockedCardDarkness: settings.patienceLockedCardDarkness || 'medium',
+      lockedCardDarkness: settings.patienceLockedCardDarkness || 'dark',
       soundEnabled: true,
       onActivity: () => {
         state.lastPatienceActivityMs = Date.now();
@@ -335,11 +335,11 @@ hooks.onSettingsChanged.push(() => {
   patienceGameInstance?.applyExternalOptions?.({
     relaxedDeal: settings.patienceRelaxedDeal !== false,
     autoHintEnabled: settings.patienceAutoHint !== false,
-    unlockMode: settings.patienceUnlockMode || 'auto',
+    unlockMode: '1_only',
     hintBehavior: settings.patienceHintBehavior || 'stay',
     hintAutoMoveCount: Number(settings.patienceHintAutoMoveCount ?? 3) || 3,
     highlightValidDrops: settings.patienceHighlightDrops !== false,
-    lockedCardDarkness: settings.patienceLockedCardDarkness || 'medium'
+    lockedCardDarkness: settings.patienceLockedCardDarkness || 'dark'
   });
 });
 
