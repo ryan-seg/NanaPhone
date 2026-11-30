@@ -309,6 +309,12 @@ window.openPatienceScreen = () => {
       },
       onGameStarted: () => {
         hooks.onPatienceGameStarted?.();
+      },
+      onStatsEvent: (type, meta) => {
+        hooks.onPatienceStatsEvent?.(type, meta);
+      },
+      onWin: (meta) => {
+        hooks.onPatienceStatsEvent?.('win', { ...meta, completed: 8, dealsLeft: 0 });
       }
     });
   } else {
