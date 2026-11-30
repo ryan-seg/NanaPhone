@@ -285,9 +285,9 @@ export const settings = {
   eveningCalmWarmTint: true, eveningCalmAlbumsBias: true,
   restlessnessAlertsEnabled: true, restlessnessEveningOnly: true,
   restlessnessThreshold: 3, restlessnessWindowMin: 15, restlessnessCooldownMin: 45,
-  patienceRelaxedDeal: true, patienceAutoHint: true, patienceUnlockMode: 'auto',
+  patienceRelaxedDeal: true, patienceAutoHint: true, patienceUnlockMode: '1_only',
   patienceHintBehavior: 'stay', patienceHintAutoMoveCount: 3,
-  patienceHighlightDrops: true, patienceLockedCardDarkness: 'medium',
+  patienceHighlightDrops: true, patienceLockedCardDarkness: 'dark',
   telemetryPauseUntilMs: 0
 };
 

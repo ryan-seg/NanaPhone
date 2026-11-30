@@ -376,18 +376,49 @@ export function canAutoFinishGame(gs) {
   return !!(best && best.score >= 5000);
 }
 
-// Patient Adaptive Auto-Hint timing:
-// - Respects a relaxed 15-25s thinking pace (35-55s idle window)
-// - Accelerates mainly after repeated failed attempts, without rushing her
-export function computeAdaptiveHintDelaySec(recentMoveDurationsSec = [], failedAttempts = 0) {
-  let baseDelay = 45;
-  const sample = recentMoveDurationsSec.slice(-3).filter(v => Number.isFinite(v) && v >= 0);
-  if (sample.length > 0) {
-    const avgSec = sample.reduce((sum, v) => sum + v, 0) / sample.length;
-    baseDelay = Math.round(Math.max(35, Math.min(55, 60 - avgSec * 0.6)));
+// Baseline-Adaptive Auto-Hint timing:
+// - Compares Nana's current rolling error rate (last 10-15 moves) against her persistent EMA baseline
+// - Fewer errors than baseline -> stretches wait up to 85s; more errors -> shortens toward 20s
+// - Keeps immediate per-move failed-attempt acceleration (clamped to [18s, 85s])
+export function getAdaptivePerformanceRatio(adaptiveState = null) {
+  if (!adaptiveState || typeof adaptiveState !== 'object') return 1;
+  const baseline = (Number(adaptiveState.totalMoves) || 0) >= 25
+    ? Math.max(0.15, Math.min(2.5, Number(adaptiveState.baselineErrorRate) || 0.5))
+    : 0.5;
+  const win = Array.isArray(adaptiveState.recentWindow) ? adaptiveState.recentWindow : [];
+  const pending = Math.max(0, Number(adaptiveState.pendingMoveErrors) || 0);
+  const sampleCount = win.length + (pending > 0 ? 1 : 0);
+  if (win.length < 4 && pending === 0) return 1;
+  const errSum = win.reduce((s, v) => s + (Number(v) || 0), 0) + Math.min(4, pending);
+  const currentRate = errSum / Math.max(1, sampleCount);
+  return currentRate / baseline;
+}
+
+export function computeAdaptiveHintDelaySec(adaptiveStateOrDurations = null, failedAttempts = 0) {
+  const NEUTRAL_SEC = 45;
+  let baseDelay = NEUTRAL_SEC;
+
+  if (Array.isArray(adaptiveStateOrDurations)) {
+    // Legacy array signature fallback
+    const sample = adaptiveStateOrDurations.slice(-3).filter(v => Number.isFinite(v) && v >= 0);
+    if (sample.length > 0) {
+      const avgSec = sample.reduce((sum, v) => sum + v, 0) / sample.length;
+      baseDelay = Math.round(Math.max(35, Math.min(55, 60 - avgSec * 0.6)));
+    }
+  } else if (adaptiveStateOrDurations && typeof adaptiveStateOrDurations === 'object') {
+    const ratio = getAdaptivePerformanceRatio(adaptiveStateOrDurations);
+    if (ratio < 1) {
+      // Playing more smoothly than baseline -> stretch up to 85s
+      baseDelay = Math.round(NEUTRAL_SEC + (1 - ratio) * 40);
+    } else if (ratio > 1) {
+      // More errors than baseline -> shorten toward 20s
+      baseDelay = Math.round(NEUTRAL_SEC - (ratio - 1) * 24);
+    }
+    baseDelay = Math.max(20, Math.min(85, baseDelay));
   }
-  const penalty = Math.max(0, Number(failedAttempts) || 0) * 8;
-  return Math.max(18, baseDelay - penalty);
+
+  const penalty = Math.min(3, Math.max(0, Number(failedAttempts) || 0)) * 7;
+  return Math.max(18, Math.min(85, baseDelay - penalty));
 }
 
 export function extractCompletedRuns(gameState) {
@@ -574,11 +605,11 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     defaultSuits: [1, 2, 4].includes(Number(options.defaultSuits)) ? Number(options.defaultSuits) : 1,
     relaxedDeal: options.relaxedDeal !== false,
     autoHintEnabled: options.autoHintEnabled !== false,
-    unlockMode: ['auto', '1_only', 'all'].includes(options.unlockMode) ? options.unlockMode : 'auto',
+    unlockMode: ['auto', '1_only', 'all'].includes(options.unlockMode) ? options.unlockMode : '1_only',
     hintBehavior: options.hintBehavior === 'auto_move' ? 'auto_move' : 'stay',
     hintAutoMoveCount: Math.max(2, Math.min(6, Number(options.hintAutoMoveCount ?? 3) || 3)),
     highlightValidDrops: options.highlightValidDrops !== false,
-    lockedCardDarkness: ['light', 'medium', 'dark', 'very_dark'].includes(options.lockedCardDarkness) ? options.lockedCardDarkness : 'medium',
+    lockedCardDarkness: ['light', 'medium', 'dark', 'very_dark'].includes(options.lockedCardDarkness) ? options.lockedCardDarkness : 'dark',
     simpleModal: !!options.simpleModal,
     soundEnabled: options.soundEnabled !== false,
     persist: options.persist !== false,
@@ -600,7 +631,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   let sameHintCount = 0;
   let hintToastPersistent = false;
   let winsBySuits = { 1: 0, 2: 0, 4: 0 };
-  let pendingNewSuits = opts.defaultSuits;
+  let pendingNewSuits = unlockMode === '1_only' ? 1 : opts.defaultSuits;
   let gameState = null;
   let undoStack = [];
   let isAnimating = false;
@@ -613,13 +644,70 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   let destroyed = false;
   let lastDealAtMs = 0;
 
-  // Adaptive active-play Auto-Hint tracking (counts only active, visible, awake play)
-  let recentMoveDurationsSec = [];
+  // Baseline-Adaptive active-play Auto-Hint tracking (persisted lightly across sessions)
+  const ADAPTIVE_STORAGE_KEY = `${STORAGE_KEY}_adaptive_v1`;
+  let adaptiveStats = loadAdaptiveStats();
+  let adaptiveDirtyCount = 0;
   let activePlaySinceMoveSec = 0;
   let failedAttemptsSinceMove = 0;
   let autoHintShownForCurrentMove = false;
   let lastPlayerTouchMs = Date.now();
   let autoHintInterval = null;
+
+  function loadAdaptiveStats() {
+    const fallback = {
+      baselineErrorRate: 0.5,
+      totalMoves: 0,
+      totalErrors: 0,
+      blockMoves: 0,
+      blockErrors: 0,
+      recentWindow: [],
+      pendingMoveErrors: 0,
+      daily: {}
+    };
+    if (!opts.persist) return fallback;
+    try {
+      const raw = localStorage.getItem(ADAPTIVE_STORAGE_KEY);
+      if (!raw) return fallback;
+      const p = JSON.parse(raw);
+      return {
+        baselineErrorRate: Math.max(0.1, Math.min(2.5, Number(p.baselineErrorRate) || 0.5)),
+        totalMoves: Math.max(0, Number(p.totalMoves) || 0),
+        totalErrors: Math.max(0, Number(p.totalErrors) || 0),
+        blockMoves: Math.max(0, Number(p.blockMoves) || 0),
+        blockErrors: Math.max(0, Number(p.blockErrors) || 0),
+        recentWindow: Array.isArray(p.recentWindow) ? p.recentWindow.slice(-12).map(v => Math.max(0, Number(v) || 0)) : [],
+        pendingMoveErrors: 0,
+        daily: (p.daily && typeof p.daily === 'object') ? p.daily : {}
+      };
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function saveAdaptiveStats(force = false) {
+    if (!opts.persist) return;
+    if (!force && adaptiveDirtyCount < 5) return;
+    adaptiveDirtyCount = 0;
+    try {
+      // Keep only the last 30 days of daily/time-of-day trends so storage stays tiny
+      const keys = Object.keys(adaptiveStats.daily || {}).sort();
+      if (keys.length > 30) {
+        for (let i = 0; i < keys.length - 30; i++) {
+          delete adaptiveStats.daily[keys[i]];
+        }
+      }
+      localStorage.setItem(ADAPTIVE_STORAGE_KEY, JSON.stringify({
+        baselineErrorRate: Number(adaptiveStats.baselineErrorRate.toFixed(4)),
+        totalMoves: adaptiveStats.totalMoves,
+        totalErrors: adaptiveStats.totalErrors,
+        blockMoves: adaptiveStats.blockMoves,
+        blockErrors: adaptiveStats.blockErrors,
+        recentWindow: adaptiveStats.recentWindow.slice(-12),
+        daily: adaptiveStats.daily
+      }));
+    } catch (_) {}
+  }
 
   const arrowMarkerId = `ss-arrow-${Math.random().toString(36).slice(2, 8)}`;
   const audio = createCardAudio(opts.soundEnabled);
@@ -780,12 +868,71 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     return true;
   }
 
+  function getDayAndBucketKeys() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    const h = d.getHours();
+    const bucket = h < 12 ? 'morning' : h < 17 ? 'afternoon' : h < 21 ? 'evening' : 'night';
+    return { dayKey: `${y}-${m}-${day}`, bucket };
+  }
+
+  function isInFlowState() {
+    return (
+      adaptiveStats.totalMoves >= 30 &&
+      adaptiveStats.recentWindow.length >= 8 &&
+      getAdaptivePerformanceRatio(adaptiveStats) <= 0.65
+    );
+  }
+
+  function recordAdaptiveError() {
+    if (!gameState) return;
+    // Exclude dead-board states (where dealing is the only option) so baseline isn't skewed
+    if (!findBestHintMove(gameState.tableau)) return;
+    failedAttemptsSinceMove++;
+    adaptiveStats.pendingMoveErrors = Math.min(4, (adaptiveStats.pendingMoveErrors || 0) + 1);
+  }
+
   function recordSuccessfulMoveForAutoHint() {
-    const dur = Math.max(2, Math.min(60, activePlaySinceMoveSec));
-    if (activePlaySinceMoveSec > 0) {
-      recentMoveDurationsSec.push(dur);
-      if (recentMoveDurationsSec.length > 3) recentMoveDurationsSec.shift();
+    const errs = Math.min(4, adaptiveStats.pendingMoveErrors || 0);
+    adaptiveStats.pendingMoveErrors = 0;
+    adaptiveStats.recentWindow.push(errs);
+    if (adaptiveStats.recentWindow.length > 12) adaptiveStats.recentWindow.shift();
+
+    adaptiveStats.totalMoves += 1;
+    adaptiveStats.totalErrors += errs;
+    adaptiveStats.blockMoves += 1;
+    adaptiveStats.blockErrors += errs;
+
+    const { dayKey, bucket } = getDayAndBucketKeys();
+    const dayRec = adaptiveStats.daily[dayKey] || {
+      moves: 0,
+      errors: 0,
+      buckets: { morning: [0, 0], afternoon: [0, 0], evening: [0, 0], night: [0, 0] }
+    };
+    dayRec.moves += 1;
+    dayRec.errors += errs;
+    if (!dayRec.buckets[bucket]) dayRec.buckets[bucket] = [0, 0];
+    dayRec.buckets[bucket][0] += 1;
+    dayRec.buckets[bucket][1] += errs;
+    adaptiveStats.daily[dayKey] = dayRec;
+
+    if (adaptiveStats.blockMoves >= 20) {
+      const blockRate = adaptiveStats.blockErrors / adaptiveStats.blockMoves;
+      if (adaptiveStats.totalMoves >= 25) {
+        adaptiveStats.baselineErrorRate = Math.max(
+          0.1,
+          Math.min(2.5, adaptiveStats.baselineErrorRate * 0.8 + blockRate * 0.2)
+        );
+      }
+      adaptiveStats.blockMoves = 0;
+      adaptiveStats.blockErrors = 0;
     }
+
+    adaptiveDirtyCount += 1;
+    saveAdaptiveStats(false);
+
     activePlaySinceMoveSec = 0;
     failedAttemptsSinceMove = 0;
     autoHintShownForCurrentMove = false;
@@ -793,8 +940,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     sameHintCount = 0;
   }
 
-  function resetAutoHintClockOnly(clearHistory = false) {
-    if (clearHistory) recentMoveDurationsSec = [];
+  function resetAutoHintClockOnly(clearPendingErrors = false) {
+    if (clearPendingErrors) adaptiveStats.pendingMoveErrors = 0;
     activePlaySinceMoveSec = 0;
     failedAttemptsSinceMove = 0;
     autoHintShownForCurrentMove = false;
@@ -805,7 +952,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   function primeDealReminderIfDead() {
     if (!gameState || gameState.completed.length >= 8) return;
     if (!findBestHintMove(gameState.tableau) && gameState.stock.length >= 10) {
-      const thresholdSec = computeAdaptiveHintDelaySec(recentMoveDurationsSec, failedAttemptsSinceMove);
+      const thresholdSec = computeAdaptiveHintDelaySec(adaptiveStats, failedAttemptsSinceMove);
       activePlaySinceMoveSec = Math.max(0, thresholdSec - 12);
     }
   }
@@ -834,8 +981,9 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     const dr = dstEl.getBoundingClientRect();
     if (!sr.width || !dr.width) return;
 
-    const x1 = sr.left + sr.width * 0.5;
-    const y1 = sr.top + Math.min(28, sr.height * 0.28);
+    // Start from the right edge of the source card's header strip so it never covers the rank number
+    const x1 = sr.left + sr.width * 0.82;
+    const y1 = sr.top + Math.min(20, sr.height * 0.18);
     const x2 = dr.left + dr.width * 0.5;
     const y2 = dr.top + Math.min(44, dr.height * 0.42);
 
@@ -851,7 +999,6 @@ export function createSpiderSolitaire(mountEl, options = {}) {
           <path d="M 1 1.5 L 12.5 7 L 1 12.5 L 3.8 7 Z" fill="#fde047" stroke="#052e16" stroke-width="1.4" stroke-linejoin="round"/>
         </marker>
       </defs>
-      <circle cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="7" fill="#38bdf8" stroke="#052e16" stroke-width="2.5"/>
       <path class="ss-hint-arrow-shadow" d="${d}" fill="none"/>
       <path class="ss-hint-arrow-line" d="${d}" fill="none" marker-end="url(#${arrowMarkerId})"/>
     `;
@@ -900,15 +1047,20 @@ export function createSpiderSolitaire(mountEl, options = {}) {
 
   function showMoveHintToast(hint) {
     if (!hint || !gameState) return;
-    const lead = gameState.tableau[hint.srcCol]?.[hint.cardIdx];
+    const srcColCards = gameState.tableau[hint.srcCol] || [];
+    const lead = srcColCards[hint.cardIdx];
     if (!lead) return;
     const leadLabel = `${RANK_LABELS[lead.rank]}${SUIT_META[lead.suit].symbol}`;
+    const tail = srcColCards[srcColCards.length - 1];
+    const moveLabel = (srcColCards.length - hint.cardIdx > 1 && tail)
+      ? `${leadLabel}–${RANK_LABELS[tail.rank]}${SUIT_META[tail.suit].symbol}`
+      : leadLabel;
     const dstCards = gameState.tableau[hint.dstCol];
     const dstLabel = dstCards.length > 0
       ? `${RANK_LABELS[dstCards[dstCards.length - 1].rank]}${SUIT_META[dstCards[dstCards.length - 1].suit].symbol}`
       : 'empty space';
     showToast(
-      `💡 Move ${leadLabel} onto ${dstLabel}`,
+      `💡 Move ${moveLabel} onto ${dstLabel}`,
       0,
       () => commitMove(hint.srcCol, hint.cardIdx, hint.dstCol, true),
       'Move it'
@@ -972,12 +1124,13 @@ export function createSpiderSolitaire(mountEl, options = {}) {
         }
       }, durationMs);
     } else if (toastAction) {
-      // Gently pulse the optional CTA button if a hint sits untouched for 15s (never auto-moves)
+      // Gently pulse the optional CTA button after 15s (or 24s when she's in strong flow)
+      const nudgeDelayMs = isInFlowState() ? 24000 : 15000;
       hintNudgeTimer = setTimeout(() => {
         if (toastAction && toastEl.classList.contains('show')) {
           toastEl.classList.add('is-nudging');
         }
-      }, 15000);
+      }, nudgeDelayMs);
     }
   }
 
@@ -1017,7 +1170,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       relaxedDeal,
       autoHintEnabled,
       winsBySuits,
-      soundEnabled: audio.isEnabled()
+      soundEnabled: audio.isEnabled(),
+      audioResetV298: true
     };
     for (const limit of [15, 5, 0]) {
       try {
@@ -1039,6 +1193,10 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       if (!parsed?.gameState || !Array.isArray(parsed.gameState.tableau) || parsed.gameState.tableau.length !== 10) {
         return false;
       }
+      // If multi-suit mode is paused (1_only), never resume an old 2-suit or 4-suit game
+      if (unlockMode === '1_only' && Number(parsed.gameState.suitsCount) !== 1) {
+        return false;
+      }
       gameState = parsed.gameState;
       // Defensive recovery: extract any completed K->A run if saved mid-animation
       extractCompletedRuns(gameState);
@@ -1053,8 +1211,13 @@ export function createSpiderSolitaire(mountEl, options = {}) {
           4: Number(parsed.winsBySuits[4]) || 0
         };
       }
-      if (typeof parsed.soundEnabled === 'boolean') audio.setEnabled(parsed.soundEnabled);
-      pendingNewSuits = gameState.suitsCount || opts.defaultSuits;
+      // One-time migration: restore Sound ON once after moving the Sound button to top-left
+      if (!parsed.audioResetV298) {
+        audio.setEnabled(true);
+      } else if (typeof parsed.soundEnabled === 'boolean') {
+        audio.setEnabled(parsed.soundEnabled);
+      }
+      pendingNewSuits = unlockMode === '1_only' ? 1 : (gameState.suitsCount || opts.defaultSuits);
       undoStack = Array.isArray(parsed.undoStack)
         ? parsed.undoStack.filter(s => s && Array.isArray(s.tableau) && s.tableau.length === 10 && (!gameState.startedAt || !s.startedAt || s.startedAt === gameState.startedAt)).slice(-15)
         : [];
@@ -1286,6 +1449,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       ? '4 Suits • Classic'
       : gameState.suitsCount === 2 ? '2 Suits • Medium' : '1 Suit • Easy';
     modePill.textContent = modeLabel;
+    modePill.classList.toggle('is-static', unlockMode === '1_only');
     suitsVal.textContent = `${gameState.completed.length}/8`;
     movesVal.textContent = String(gameState.moves);
     scoreVal.textContent = String(gameState.score);
@@ -1613,7 +1777,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
 
     const move = findBestMoveForTap(gameState.tableau, colIdx, cardIdx);
     if (!move) {
-      failedAttemptsSinceMove++;
+      recordAdaptiveError();
       audio.playSoftThud();
       shakeCardEl(colIdx, cardIdx);
       if (!findBestHintMove(gameState.tableau) && gameState.stock.length >= 10) {
@@ -1743,7 +1907,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
         ) {
           showToast('Drop on a glowing green space', 2400);
         }
-      }, 4500);
+      }, isInFlowState() ? 7500 : 4500);
     }
 
     const cards = gameState.tableau[srcCol].slice(cardIdx);
@@ -1870,7 +2034,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
 
     // Invalid drag release -> smooth glide back home + plain-English feedback
     if (g.dragStackEl && g.firstRect) {
-      failedAttemptsSinceMove++;
+      recordAdaptiveError();
       opts.onStatsEvent?.('stuck_tap', {
         suitsCount: gameState.suitsCount,
         completed: gameState.completed.length,
@@ -1962,7 +2126,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     );
 
     if (!isMovableStack(gameState.tableau, srcCol, cardIdx) && !isHintDestTap) {
-      failedAttemptsSinceMove++;
+      recordAdaptiveError();
       opts.onStatsEvent?.('stuck_tap', {
         suitsCount: gameState.suitsCount,
         completed: gameState.completed.length,
@@ -2202,12 +2366,14 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   }
 
   function startNewGame(suitsCount = pendingNewSuits) {
+    const effectiveSuits = unlockMode === '1_only' ? 1 : suitsCount;
     resetAutoHintClockOnly(true);
+    saveAdaptiveStats(true);
     clearHint();
     stopConfetti();
     newModal.classList.remove('open');
     winModal.classList.remove('open');
-    gameState = createInitialGameState(suitsCount);
+    gameState = createInitialGameState(effectiveSuits);
     pendingNewSuits = gameState.suitsCount;
     undoStack = [];
     renderBoard();
@@ -2218,7 +2384,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
 
   function openNewGameModal() {
     notifyActivity();
-    pendingNewSuits = gameState.suitsCount;
+    pendingNewSuits = unlockMode === '1_only' ? 1 : gameState.suitsCount;
     syncNewModalUI();
     newModal.classList.add('open');
   }
@@ -2247,6 +2413,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   undoBtn.addEventListener('click', handleUndo);
   hintBtn.addEventListener('click', () => {
     autoHintShownForCurrentMove = true;
+    recordAdaptiveError();
     opts.onStatsEvent?.('hint', {
       suitsCount: gameState.suitsCount,
       completed: gameState.completed.length,
@@ -2256,7 +2423,10 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     handleHint();
   });
   autoBtn?.addEventListener('click', runAutoFinish);
-  modePill?.addEventListener('click', openNewGameModal);
+  modePill?.addEventListener('click', () => {
+    if (unlockMode === '1_only') return;
+    openNewGameModal();
+  });
   newBtn.addEventListener('click', openNewGameModal);
   q('new-cancel').addEventListener('click', () => newModal.classList.remove('open'));
   q('new-confirm').addEventListener('click', () => startNewGame(pendingNewSuits));
@@ -2292,7 +2462,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     if (!autoHintEnabled || !isActivelyPlayingBoardNow()) return;
     activePlaySinceMoveSec += 1;
     if (hintBehavior === 'stay' && (activeHint || activeDealHint || autoHintShownForCurrentMove)) return;
-    const thresholdSec = computeAdaptiveHintDelaySec(recentMoveDurationsSec, failedAttemptsSinceMove);
+    const thresholdSec = computeAdaptiveHintDelaySec(adaptiveStats, failedAttemptsSinceMove);
     if (activePlaySinceMoveSec >= thresholdSec) {
       if (hintBehavior === 'auto_move') {
         activePlaySinceMoveSec = 0;
@@ -2329,7 +2499,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
 
   // Boot game (resume saved game or deal fresh 1-suit game)
   if (!loadFromStorage()) {
-    gameState = createInitialGameState(opts.defaultSuits);
+    gameState = createInitialGameState(unlockMode === '1_only' ? 1 : opts.defaultSuits);
   }
   renderBoard();
   saveToStorage();
@@ -2348,6 +2518,11 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       }
       if (['auto', '1_only', 'all'].includes(ext.unlockMode)) {
         unlockMode = ext.unlockMode;
+        if (unlockMode === '1_only' && gameState && gameState.suitsCount !== 1) {
+          startNewGame(1);
+        } else {
+          renderHeaderAndDock();
+        }
       }
       if (ext.hintBehavior === 'stay' || ext.hintBehavior === 'auto_move') {
         hintBehavior = ext.hintBehavior;
@@ -2370,8 +2545,10 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       newModal.classList.remove('open');
     },
     getState: () => cloneGameState(gameState),
+    getAdaptiveStats: () => JSON.parse(JSON.stringify(adaptiveStats)),
     destroy: () => {
       destroyed = true;
+      saveAdaptiveStats(true);
       clearInterval(autoHintInterval);
       autoHintInterval = null;
       cleanupGesture(true);

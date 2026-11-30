@@ -899,7 +899,7 @@ export function refreshSettingsUI() {
     e.style.color = restOn ? '#4ade80' : '#94a3b8';
   });
   const patModeMap = { auto: 'Auto-Unlock', '1_only': '1 Suit Only', all: 'All Unlocked' };
-  const patModeTxt = patModeMap[settings.patienceUnlockMode || 'auto'] || 'Auto-Unlock';
+  const patModeTxt = patModeMap[settings.patienceUnlockMode || '1_only'] || '1 Suit Only';
   const patDealTxt = settings.patienceRelaxedDeal !== false ? 'Easy Deal' : 'Classic Deal';
   const patHintTxt = settings.patienceAutoHint !== false ? 'Auto-Hint ON' : 'Hint Manual';
   document.querySelectorAll('.lbl-patience-summary').forEach(e => {
