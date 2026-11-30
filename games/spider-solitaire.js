@@ -589,6 +589,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     defaultSuits: [1, 2, 4].includes(Number(options.defaultSuits)) ? Number(options.defaultSuits) : 1,
     relaxedDeal: options.relaxedDeal !== false,
     autoHintEnabled: options.autoHintEnabled !== false,
+    unlockMode: ['auto', '1_only', 'all'].includes(options.unlockMode) ? options.unlockMode : 'auto',
+    simpleModal: !!options.simpleModal,
     soundEnabled: options.soundEnabled !== false,
     persist: options.persist !== false,
     onExit: typeof options.onExit === 'function' ? options.onExit : null,
@@ -599,6 +601,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
 
   let relaxedDeal = opts.relaxedDeal;
   let autoHintEnabled = opts.autoHintEnabled;
+  let unlockMode = opts.unlockMode;
+  let winsBySuits = { 1: 0, 2: 0, 4: 0 };
   let pendingNewSuits = opts.defaultSuits;
   let gameState = null;
   let undoStack = [];
@@ -805,6 +809,15 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     });
   }
 
+  function getUnlockedSuits() {
+    if (unlockMode === 'all') return [1, 2, 4];
+    if (unlockMode === '1_only') return [1];
+    const unlocked = [1];
+    if ((Number(winsBySuits[1]) || 0) >= 2) unlocked.push(2);
+    if ((Number(winsBySuits[2]) || 0) >= 2) unlocked.push(4);
+    return unlocked;
+  }
+
   function saveToStorage() {
     if (!opts.persist || !gameState) return;
     try {
@@ -813,6 +826,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
         undoStack: undoStack.slice(-30),
         relaxedDeal,
         autoHintEnabled,
+        winsBySuits,
         soundEnabled: audio.isEnabled()
       }));
     } catch (_) {}
@@ -828,8 +842,17 @@ export function createSpiderSolitaire(mountEl, options = {}) {
         return false;
       }
       gameState = parsed.gameState;
-      if (typeof parsed.relaxedDeal === 'boolean') relaxedDeal = parsed.relaxedDeal;
-      if (typeof parsed.autoHintEnabled === 'boolean') autoHintEnabled = parsed.autoHintEnabled;
+      if (!opts.simpleModal) {
+        if (typeof parsed.relaxedDeal === 'boolean') relaxedDeal = parsed.relaxedDeal;
+        if (typeof parsed.autoHintEnabled === 'boolean') autoHintEnabled = parsed.autoHintEnabled;
+      }
+      if (parsed.winsBySuits && typeof parsed.winsBySuits === 'object') {
+        winsBySuits = {
+          1: Number(parsed.winsBySuits[1]) || 0,
+          2: Number(parsed.winsBySuits[2]) || 0,
+          4: Number(parsed.winsBySuits[4]) || 0
+        };
+      }
       if (typeof parsed.soundEnabled === 'boolean') audio.setEnabled(parsed.soundEnabled);
       pendingNewSuits = gameState.suitsCount || opts.defaultSuits;
       undoStack = Array.isArray(parsed.undoStack) ? parsed.undoStack.slice(-30) : [];
@@ -1180,7 +1203,18 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   function checkVictoryAndCelebrate() {
     if (gameState.completed.length < 8) return;
     audio.playVictory();
-    winSummary.textContent = `You completed all 8 suits in ${gameState.moves} moves (Score: ${gameState.score})!`;
+    const sKey = [1, 2, 4].includes(gameState.suitsCount) ? gameState.suitsCount : 1;
+    const prevUnlocked = getUnlockedSuits();
+    winsBySuits[sKey] = (Number(winsBySuits[sKey]) || 0) + 1;
+    saveToStorage();
+    const nextUnlocked = getUnlockedSuits();
+    let unlockNote = '';
+    if (nextUnlocked.includes(2) && !prevUnlocked.includes(2)) {
+      unlockNote = ' 🏆 You unlocked 2 Suits (Medium)!';
+    } else if (nextUnlocked.includes(4) && !prevUnlocked.includes(4)) {
+      unlockNote = ' 🏆 You unlocked 4 Suits (Classic)!';
+    }
+    winSummary.textContent = `You completed all 8 suits in ${gameState.moves} moves (Score: ${gameState.score})!${unlockNote}`;
     winModal.classList.add('open');
     startConfetti();
     opts.onWin?.({
@@ -1691,8 +1725,23 @@ export function createSpiderSolitaire(mountEl, options = {}) {
 
   // --- NEW GAME & OPTIONS MODAL ---
   function syncNewModalUI() {
+    const unlocked = getUnlockedSuits();
+    if (!unlocked.includes(pendingNewSuits)) {
+      pendingNewSuits = unlocked[0] || 1;
+    }
+    const choicesGrid = q('suit-choices');
+    if (choicesGrid) {
+      choicesGrid.style.display = unlocked.length <= 1 ? 'none' : '';
+      choicesGrid.style.gridTemplateColumns = `repeat(${Math.max(1, unlocked.length)}, minmax(0, 1fr))`;
+    }
     root.querySelectorAll('[data-suits]').forEach(btn => {
-      btn.classList.toggle('selected', Number(btn.dataset.suits) === pendingNewSuits);
+      const s = Number(btn.dataset.suits);
+      const isUnlocked = unlocked.includes(s);
+      btn.style.display = isUnlocked ? '' : 'none';
+      btn.classList.toggle('selected', s === pendingNewSuits);
+    });
+    root.querySelectorAll('.ss-toggle-row').forEach(row => {
+      row.style.display = opts.simpleModal ? 'none' : '';
     });
     relaxedToggleBtn.textContent = relaxedDeal ? 'ON' : 'Classic';
     relaxedToggleBtn.classList.toggle('off', !relaxedDeal);
@@ -1817,6 +1866,17 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     hint: handleHint,
     deal: handleDealClick,
     relayout: () => layoutAllColumnPositions(),
+    applyExternalOptions: (ext = {}) => {
+      if (typeof ext.relaxedDeal === 'boolean') relaxedDeal = ext.relaxedDeal;
+      if (typeof ext.autoHintEnabled === 'boolean') {
+        autoHintEnabled = ext.autoHintEnabled;
+        resetAutoHintClockOnly(false);
+      }
+      if (['auto', '1_only', 'all'].includes(ext.unlockMode)) {
+        unlockMode = ext.unlockMode;
+      }
+      syncNewModalUI();
+    },
     cancelInteraction: () => {
       const g = gesture;
       cleanupGesture();
