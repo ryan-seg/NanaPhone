@@ -592,6 +592,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     unlockMode: ['auto', '1_only', 'all'].includes(options.unlockMode) ? options.unlockMode : 'auto',
     hintBehavior: options.hintBehavior === 'auto_move' ? 'auto_move' : 'stay',
     hintAutoMoveCount: Math.max(2, Math.min(6, Number(options.hintAutoMoveCount ?? 3) || 3)),
+    highlightValidDrops: options.highlightValidDrops !== false,
+    lockedCardDarkness: ['light', 'medium', 'dark', 'very_dark'].includes(options.lockedCardDarkness) ? options.lockedCardDarkness : 'medium',
     simpleModal: !!options.simpleModal,
     soundEnabled: options.soundEnabled !== false,
     persist: options.persist !== false,
@@ -607,6 +609,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   let unlockMode = opts.unlockMode;
   let hintBehavior = opts.hintBehavior;
   let hintAutoMoveCount = opts.hintAutoMoveCount;
+  let highlightValidDrops = opts.highlightValidDrops;
+  let lockedCardDarkness = opts.lockedCardDarkness;
   let sameHintKey = '';
   let sameHintCount = 0;
   let hintToastPersistent = false;
@@ -725,6 +729,12 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     </div>
   `;
   mountEl.appendChild(root);
+
+  function applyLockedCardDarknessClass() {
+    root.classList.remove('locked-light', 'locked-medium', 'locked-dark', 'locked-very_dark');
+    root.classList.add(`locked-${lockedCardDarkness}`);
+  }
+  applyLockedCardDarknessClass();
 
   const q = (name) => root.querySelector(`[data-ss="${name}"]`);
   const boardEl      = q('board');
@@ -1435,6 +1445,28 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     });
   }
 
+  function clearValidDropHighlights() {
+    colEls.forEach(el => {
+      el.classList.remove('is-valid-drop');
+      el.querySelectorAll('.ss-card.is-valid-drop').forEach(c => c.classList.remove('is-valid-drop'));
+    });
+  }
+
+  function showValidDropHighlights(srcCol, cardIdx) {
+    clearValidDropHighlights();
+    if (!highlightValidDrops) return;
+    for (let dstCol = 0; dstCol < 10; dstCol++) {
+      if (!canDropStackOnColumn(gameState.tableau, srcCol, cardIdx, dstCol)) continue;
+      const col = gameState.tableau[dstCol];
+      if (col.length === 0) {
+        colEls[dstCol].classList.add('is-valid-drop');
+      } else {
+        const topCard = col[col.length - 1];
+        colEls[dstCol].querySelector(`[data-card-id="${topCard.id}"]`)?.classList.add('is-valid-drop');
+      }
+    }
+  }
+
   function beginDragMode() {
     if (!gesture || gesture.isDragging) return;
     gesture.isDragging = true;
@@ -1442,6 +1474,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     gesture.holdTimer = null;
 
     const { srcCol, cardIdx, pointerType } = gesture;
+    showValidDropHighlights(srcCol, cardIdx);
     const cards = gameState.tableau[srcCol].slice(cardIdx);
     const sourceEls = cards.map(c => colEls[srcCol].querySelector(`[data-card-id="${c.id}"]`)).filter(Boolean);
     if (!sourceEls.length) return;
@@ -1510,6 +1543,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       dragLayer.innerHTML = '';
       gesture.sourceEls?.forEach(el => el.classList.remove('is-dragging-hidden'));
     }
+    clearValidDropHighlights();
     updateDropTargetHighlight(-1);
     gesture = null;
   }
@@ -1965,6 +1999,13 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       }
       if (Number.isFinite(Number(ext.hintAutoMoveCount))) {
         hintAutoMoveCount = Math.max(2, Math.min(6, Number(ext.hintAutoMoveCount)));
+      }
+      if (typeof ext.highlightValidDrops === 'boolean') {
+        highlightValidDrops = ext.highlightValidDrops;
+      }
+      if (['light', 'medium', 'dark', 'very_dark'].includes(ext.lockedCardDarkness)) {
+        lockedCardDarkness = ext.lockedCardDarkness;
+        applyLockedCardDarknessClass();
       }
       syncNewModalUI();
     },

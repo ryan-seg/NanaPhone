@@ -287,6 +287,7 @@ export const settings = {
   restlessnessThreshold: 3, restlessnessWindowMin: 15, restlessnessCooldownMin: 45,
   patienceRelaxedDeal: true, patienceAutoHint: true, patienceUnlockMode: 'auto',
   patienceHintBehavior: 'stay', patienceHintAutoMoveCount: 3,
+  patienceHighlightDrops: true, patienceLockedCardDarkness: 'medium',
   telemetryPauseUntilMs: 0
 };
 
