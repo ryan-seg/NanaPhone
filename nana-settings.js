@@ -286,8 +286,14 @@ const fmtDelay = (sec) => {
           <div class="opt-row" style="margin-bottom:8px;">${optBtns('batteryVoiceIntervalMin', [[0,'⚡ Dynamic'],[3,'3m'],[5,'5m'],[10,'10m'],[15,'15m'],[30,'30m']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">🔊 Unplugged Voice Alert Volume:</div>
           <div class="opt-row" style="margin-bottom:8px;">${optBtns('batteryVoiceVolume', [[30,'30%'],[50,'50%'],[70,'70%'],[85,'85%'],[100,'100%']])}</div>
-          <div class="settings-sub" style="margin-bottom:4px;">💬 Post Battery-Out &amp; Back-Online Messages to Family Chat:</div>
-          <div class="opt-row" style="margin-bottom:8px;">${optBtns('batteryChatAlertsEnabled', [[true,'🔋 Chat Alerts ON'],[false,'🔕 Off']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">💬 Telegram Group Tablet Status Alerts (Hidden from Nana's Chat):</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('batteryChatAlertsEnabled', [[true,'🔋 Telegram Alerts ON'],[false,'🔕 Off']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">Additional Telegram-Only Status Messages (Tap to Toggle ON/OFF):</div>
+          <div class="opt-row" style="margin-bottom:8px;">
+            <button type="button" class="opt-btn" data-skey="tgAlertUnplugged" data-sval="true" onclick="toggleSetting('tgAlertUnplugged')">⚠️ Unplugged</button>
+            <button type="button" class="opt-btn" data-skey="tgAlertPluggedIn" data-sval="true" onclick="toggleSetting('tgAlertPluggedIn')">🔌 Plugged Back In</button>
+            <button type="button" class="opt-btn" data-skey="tgAlertBattery50" data-sval="true" onclick="toggleSetting('tgAlertBattery50')">🔋 Battery at 50%</button>
+          </div>
           <div class="opt-row" style="margin-bottom:8px;">
             <button class="opt-btn" onclick="muteBatteryVoiceForHours(0)">🔊 Unmute Battery Voice</button>
           </div>
