@@ -2259,4 +2259,3 @@ if (typeof document !== 'undefined') {
     });
   }
 }
-```[cite: 5, 7]
