@@ -778,8 +778,26 @@ body.screen-dimmed .chat-unread-badge,
 body.screen-dimmed .family-card.has-missed,
 body.screen-dimmed .tg-unread-divider,
 body.screen-dimmed .giant-radio-btn.playing,
-body.screen-dimmed .tg-flashing-cursor {
+body.screen-dimmed .tg-flashing-cursor,
+body.evening-calm-mode .chat-unread-badge,
+body.evening-calm-mode .family-card.has-missed,
+body.evening-calm-mode .tg-unread-divider,
+body.evening-calm-mode .tg-flashing-cursor {
   animation: none !important;
+}
+
+#evening-calm-tint {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 144;
+  background: rgba(255, 165, 65, 0.09);
+  mix-blend-mode: multiply;
+  opacity: 0;
+  transition: opacity 1.2s ease;
+}
+body.evening-calm-mode.evening-warm-tint #evening-calm-tint {
+  opacity: 1;
 }
 
 /* Family Members Manager, Profile Editor & Interactive Face Cropper Modals */

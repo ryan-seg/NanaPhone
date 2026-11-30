@@ -285,6 +285,7 @@ export const settings = {
   restlessnessAlertsEnabled: true, restlessnessEveningOnly: true,
   restlessnessThreshold: 3, restlessnessWindowMin: 15, restlessnessCooldownMin: 45,
   patienceRelaxedDeal: true, patienceAutoHint: true, patienceUnlockMode: 'auto',
+  patienceHintBehavior: 'stay', patienceHintAutoMoveCount: 3,
   telemetryPauseUntilMs: 0
 };
 

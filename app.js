@@ -301,6 +301,8 @@ window.openPatienceScreen = () => {
       relaxedDeal: settings.patienceRelaxedDeal !== false,
       autoHintEnabled: settings.patienceAutoHint !== false,
       unlockMode: settings.patienceUnlockMode || 'auto',
+      hintBehavior: settings.patienceHintBehavior || 'stay',
+      hintAutoMoveCount: Number(settings.patienceHintAutoMoveCount ?? 3) || 3,
       soundEnabled: true,
       onActivity: () => {
         state.lastPatienceActivityMs = Date.now();
@@ -331,7 +333,9 @@ hooks.onSettingsChanged.push(() => {
   patienceGameInstance?.applyExternalOptions?.({
     relaxedDeal: settings.patienceRelaxedDeal !== false,
     autoHintEnabled: settings.patienceAutoHint !== false,
-    unlockMode: settings.patienceUnlockMode || 'auto'
+    unlockMode: settings.patienceUnlockMode || 'auto',
+    hintBehavior: settings.patienceHintBehavior || 'stay',
+    hintAutoMoveCount: Number(settings.patienceHintAutoMoveCount ?? 3) || 3
   });
 });
 

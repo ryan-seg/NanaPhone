@@ -590,6 +590,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     relaxedDeal: options.relaxedDeal !== false,
     autoHintEnabled: options.autoHintEnabled !== false,
     unlockMode: ['auto', '1_only', 'all'].includes(options.unlockMode) ? options.unlockMode : 'auto',
+    hintBehavior: options.hintBehavior === 'auto_move' ? 'auto_move' : 'stay',
+    hintAutoMoveCount: Math.max(2, Math.min(6, Number(options.hintAutoMoveCount ?? 3) || 3)),
     simpleModal: !!options.simpleModal,
     soundEnabled: options.soundEnabled !== false,
     persist: options.persist !== false,
@@ -603,6 +605,11 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   let relaxedDeal = opts.relaxedDeal;
   let autoHintEnabled = opts.autoHintEnabled;
   let unlockMode = opts.unlockMode;
+  let hintBehavior = opts.hintBehavior;
+  let hintAutoMoveCount = opts.hintAutoMoveCount;
+  let sameHintKey = '';
+  let sameHintCount = 0;
+  let hintToastPersistent = false;
   let winsBySuits = { 1: 0, 2: 0, 4: 0 };
   let pendingNewSuits = opts.defaultSuits;
   let gameState = null;
@@ -785,6 +792,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     activePlaySinceMoveSec = 0;
     failedAttemptsSinceMove = 0;
     autoHintShownForCurrentMove = false;
+    sameHintKey = '';
+    sameHintCount = 0;
   }
 
   function resetAutoHintClockOnly(clearHistory = false) {
@@ -792,19 +801,29 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     activePlaySinceMoveSec = 0;
     failedAttemptsSinceMove = 0;
     autoHintShownForCurrentMove = false;
+    sameHintKey = '';
+    sameHintCount = 0;
   }
 
   function showToast(msg, durationMs = 2400) {
     clearTimeout(toastTimer);
+    hintToastPersistent = durationMs <= 0;
     toastEl.textContent = msg;
     toastEl.classList.add('show');
-    toastTimer = setTimeout(() => toastEl.classList.remove('show'), durationMs);
+    if (durationMs > 0) {
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), durationMs);
+    }
   }
 
   function clearHint() {
     clearTimeout(hintClearTimer);
     hintClearTimer = null;
     activeHint = null;
+    if (hintToastPersistent) {
+      hintToastPersistent = false;
+      clearTimeout(toastTimer);
+      toastEl.classList.remove('show');
+    }
     root.querySelectorAll('.is-hint-src, .is-hint-dest, .is-hint-deal').forEach(el => {
       el.classList.remove('is-hint-src', 'is-hint-dest', 'is-hint-deal');
     });
@@ -1411,7 +1430,6 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     gesture.isDragging = true;
     clearTimeout(gesture.holdTimer);
     gesture.holdTimer = null;
-    clearHint();
 
     const { srcCol, cardIdx, pointerType } = gesture;
     const cards = gameState.tableau[srcCol].slice(cardIdx);
@@ -1697,6 +1715,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   function handleUndo() {
     if (isAnimating || !undoStack.length) return;
     collapseExpandedColumn(false);
+    resetAutoHintClockOnly(false);
     clearHint();
     notifyActivity();
     gameState = undoStack.pop();
@@ -1714,17 +1733,42 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     const best = findBestHintMove(gameState.tableau);
     if (!best) {
       if (gameState.stock.length >= 10) {
+        const hintKey = 'deal';
+        sameHintCount = (sameHintKey === hintKey) ? (sameHintCount + 1) : 1;
+        sameHintKey = hintKey;
+        if (hintBehavior === 'auto_move' && sameHintCount >= hintAutoMoveCount) {
+          sameHintKey = '';
+          sameHintCount = 0;
+          showToast('✨ Dealing 10 new cards for you...', 2600);
+          handleDealClick();
+          return;
+        }
         stockBtn.classList.add('is-hint-deal');
-        showToast('💡 Tap "Deal Cards" for 10 new cards!', 3500);
-        hintClearTimer = setTimeout(clearHint, 3800);
+        showToast('💡 Tap "Deal Cards" for 10 new cards!', 0);
       } else {
-        showToast('No moves left — tap Undo or New Game', 3500);
+        showToast('No moves left — tap Undo or New Game', 0);
       }
       return;
     }
 
-    activeHint = best;
+    const hintKey = `${best.srcCol}:${best.cardIdx}->${best.dstCol}`;
+    sameHintCount = (sameHintKey === hintKey) ? (sameHintCount + 1) : 1;
+    sameHintKey = hintKey;
+
     const srcCards = gameState.tableau[best.srcCol].slice(best.cardIdx);
+    const lead = srcCards[0];
+    const leadLabel = `${RANK_LABELS[lead.rank]}${SUIT_META[lead.suit].symbol}`;
+
+    if (hintBehavior === 'auto_move' && sameHintCount >= hintAutoMoveCount) {
+      sameHintKey = '';
+      sameHintCount = 0;
+      if (commitMove(best.srcCol, best.cardIdx, best.dstCol, true)) {
+        showToast(`✨ Moved ${leadLabel} for you!`, 2600);
+        return;
+      }
+    }
+
+    activeHint = best;
     srcCards.forEach(c => {
       colEls[best.srcCol].querySelector(`[data-card-id="${c.id}"]`)?.classList.add('is-hint-src');
     });
@@ -1737,10 +1781,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       colEls[best.dstCol].querySelector(`[data-card-id="${topDst.id}"]`)?.classList.add('is-hint-dest');
     }
 
-    const lead = srcCards[0];
-    const leadLabel = `${RANK_LABELS[lead.rank]}${SUIT_META[lead.suit].symbol}`;
-    showToast(`💡 Tap the glowing ${leadLabel} to move it`, 3500);
-    hintClearTimer = setTimeout(clearHint, 4000);
+    // Stays visible until the screen is pressed again
+    showToast(`💡 Tap the glowing ${leadLabel} to move it`, 0);
   }
 
   // --- NEW GAME & OPTIONS MODAL ---
@@ -1857,10 +1899,14 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   autoHintInterval = setInterval(() => {
     if (!autoHintEnabled || !isActivelyPlayingBoardNow()) return;
     activePlaySinceMoveSec += 1;
-    if (activeHint || autoHintShownForCurrentMove) return;
+    if (hintBehavior === 'stay' && (activeHint || autoHintShownForCurrentMove)) return;
     const thresholdSec = computeAdaptiveHintDelaySec(recentMoveDurationsSec, failedAttemptsSinceMove);
     if (activePlaySinceMoveSec >= thresholdSec) {
-      autoHintShownForCurrentMove = true;
+      if (hintBehavior === 'auto_move') {
+        activePlaySinceMoveSec = 0;
+      } else {
+        autoHintShownForCurrentMove = true;
+      }
       opts.onStatsEvent?.('auto_hint', { suitsCount: gameState.suitsCount, completed: gameState.completed.length, moves: gameState.moves, dealsLeft: Math.floor(gameState.stock.length / 10) });
       handleHint();
     }
@@ -1896,6 +1942,12 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       }
       if (['auto', '1_only', 'all'].includes(ext.unlockMode)) {
         unlockMode = ext.unlockMode;
+      }
+      if (ext.hintBehavior === 'stay' || ext.hintBehavior === 'auto_move') {
+        hintBehavior = ext.hintBehavior;
+      }
+      if (Number.isFinite(Number(ext.hintAutoMoveCount))) {
+        hintAutoMoveCount = Math.max(2, Math.min(6, Number(ext.hintAutoMoveCount)));
       }
       syncNewModalUI();
     },
