@@ -815,13 +815,28 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     sameHintCount = 0;
   }
 
-  function showToast(msg, durationMs = 2400) {
+  let toastAction = null;
+  toastEl.addEventListener('click', () => {
+    if (typeof toastAction === 'function') {
+      const fn = toastAction;
+      toastAction = null;
+      toastEl.classList.remove('is-actionable');
+      fn();
+    }
+  });
+
+  function showToast(msg, durationMs = 2400, onTap = null) {
     clearTimeout(toastTimer);
     hintToastPersistent = durationMs <= 0;
+    toastAction = typeof onTap === 'function' ? onTap : null;
+    toastEl.classList.toggle('is-actionable', !!toastAction);
     toastEl.textContent = msg;
     toastEl.classList.add('show');
     if (durationMs > 0) {
-      toastTimer = setTimeout(() => toastEl.classList.remove('show'), durationMs);
+      toastTimer = setTimeout(() => {
+        toastEl.classList.remove('show', 'is-actionable');
+        toastAction = null;
+      }, durationMs);
     }
   }
 
@@ -829,6 +844,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     clearTimeout(hintClearTimer);
     hintClearTimer = null;
     activeHint = null;
+    toastAction = null;
+    toastEl.classList.remove('is-actionable');
     if (hintToastPersistent) {
       hintToastPersistent = false;
       clearTimeout(toastTimer);
@@ -1046,15 +1063,18 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     if (relayout) layoutAllColumnPositions();
   }
 
-  function expandColumnTemporarily(colIdx) {
+  function expandColumnTemporarily(colIdx, persistent = false) {
     clearTimeout(expandedCollapseTimer);
+    expandedCollapseTimer = null;
     expandedColIdx = colIdx;
     layoutAllColumnPositions();
-    expandedCollapseTimer = setTimeout(() => {
-      if (!gesture?.isDragging) {
-        collapseExpandedColumn(true);
-      }
-    }, 5500);
+    if (!persistent) {
+      expandedCollapseTimer = setTimeout(() => {
+        if (!gesture?.isDragging) {
+          collapseExpandedColumn(true);
+        }
+      }, 5500);
+    }
   }
 
   function layoutAllColumnPositions() {
@@ -1795,7 +1815,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
           return;
         }
         stockBtn.classList.add('is-hint-deal');
-        showToast('💡 Tap "Deal Cards" for 10 new cards!', 0);
+        showToast('💡 Tap "Deal Cards" — or tap here to deal', 0, () => handleDealClick());
       } else {
         showToast('No moves left — tap Undo or New Game', 0);
       }
@@ -1819,6 +1839,11 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       }
     }
 
+    // If the hinted card is inside a collapsed stack, fan that column open immediately so it's clearly visible
+    if (colCollapsedFlags[best.srcCol]) {
+      expandColumnTemporarily(best.srcCol, true);
+    }
+
     activeHint = best;
     srcCards.forEach(c => {
       colEls[best.srcCol].querySelector(`[data-card-id="${c.id}"]`)?.classList.add('is-hint-src');
@@ -1832,8 +1857,10 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       colEls[best.dstCol].querySelector(`[data-card-id="${topDst.id}"]`)?.classList.add('is-hint-dest');
     }
 
-    // Stays visible until the screen is pressed again
-    showToast(`💡 Tap the glowing ${leadLabel} to move it`, 0);
+    // Stays visible until the next move is made — tapping the glowing card OR this banner makes the move
+    showToast(`💡 Tap glowing ${leadLabel} — or tap here to move`, 0, () => {
+      commitMove(best.srcCol, best.cardIdx, best.dstCol, true);
+    });
   }
 
   // --- NEW GAME & OPTIONS MODAL ---
