@@ -297,7 +297,10 @@ window.openPatienceScreen = () => {
   if (mount && !patienceGameInstance) {
     patienceGameInstance = createSpiderSolitaire(mount, {
       defaultSuits: 1,
-      relaxedDeal: true,
+      simpleModal: true,
+      relaxedDeal: settings.patienceRelaxedDeal !== false,
+      autoHintEnabled: settings.patienceAutoHint !== false,
+      unlockMode: settings.patienceUnlockMode || 'auto',
       soundEnabled: true,
       onActivity: () => {
         state.lastPatienceActivityMs = Date.now();
@@ -318,6 +321,13 @@ window.openPatienceScreen = () => {
 };
 hooks.openPatienceScreen = window.openPatienceScreen;
 hooks.cancelPatienceInteraction = () => patienceGameInstance?.cancelInteraction?.();
+hooks.onSettingsChanged.push(() => {
+  patienceGameInstance?.applyExternalOptions?.({
+    relaxedDeal: settings.patienceRelaxedDeal !== false,
+    autoHintEnabled: settings.patienceAutoHint !== false,
+    unlockMode: settings.patienceUnlockMode || 'auto'
+  });
+});
 
 let lastContactsRenderSig = null;
 export function renderContacts(connectedList = []) {
@@ -1163,6 +1173,7 @@ async function startCallFromNana(member) {
       timestamp: Date.now()
     });
     touchMemberLastCallAt(member.id);
+    hooks.reportNanaRestlessnessEvent?.('call', member.name);
   } catch (_) {
     state.currentState = 'idle';
     showScreen('grid-screen');
