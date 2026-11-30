@@ -857,14 +857,18 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     `;
   }
 
+  // Slight horizontal curve ensures non-zero SVG bounding-box width so Chromium/Android WebView drop-shadow never clips it
   function drawHintArrowForDeal() {
     if (!hintArrowSvg || !stockBtn) return;
     const sr = stockBtn.getBoundingClientRect();
     if (!sr.width) return;
-    const x = sr.left + sr.width * 0.5;
-    const y1 = Math.max(24, sr.top - 72);
+    const x1 = sr.left + sr.width * 0.5 + 34;
+    const y1 = Math.max(24, sr.top - 78);
+    const cx = sr.left + sr.width * 0.5 + 10;
+    const cy = sr.top - 42;
+    const x2 = sr.left + sr.width * 0.5;
     const y2 = sr.top - 12;
-    const d = `M ${x.toFixed(1)} ${y1.toFixed(1)} L ${x.toFixed(1)} ${y2.toFixed(1)}`;
+    const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
     hintArrowSvg.innerHTML = `
       <defs>
         <marker id="${arrowMarkerId}" viewBox="0 0 14 14" refX="10" refY="7" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -892,6 +896,23 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     } else {
       clearHintArrow();
     }
+  }
+
+  function showMoveHintToast(hint) {
+    if (!hint || !gameState) return;
+    const lead = gameState.tableau[hint.srcCol]?.[hint.cardIdx];
+    if (!lead) return;
+    const leadLabel = `${RANK_LABELS[lead.rank]}${SUIT_META[lead.suit].symbol}`;
+    const dstCards = gameState.tableau[hint.dstCol];
+    const dstLabel = dstCards.length > 0
+      ? `${RANK_LABELS[dstCards[dstCards.length - 1].rank]}${SUIT_META[dstCards[dstCards.length - 1].suit].symbol}`
+      : 'empty space';
+    showToast(
+      `💡 Move ${leadLabel} onto ${dstLabel}`,
+      0,
+      () => commitMove(hint.srcCol, hint.cardIdx, hint.dstCol, true),
+      'Move it'
+    );
   }
 
   function showDealHint() {
@@ -943,6 +964,12 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       toastTimer = setTimeout(() => {
         toastEl.classList.remove('show', 'is-actionable', 'is-nudging', 'is-deal-prompt');
         toastAction = null;
+        // Restore active hint banner if a temporary drop-feedback toast interrupted it
+        if (activeHint) {
+          showMoveHintToast(activeHint);
+        } else if (activeDealHint) {
+          showDealHint();
+        }
       }, durationMs);
     } else if (toastAction) {
       // Gently pulse the optional CTA button if a hint sits untouched for 15s (never auto-moves)
@@ -1073,45 +1100,142 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     return el;
   }
 
-  // --- SMOOTH DYNAMIC PER-COLUMN SPACING (EVERY FACE-UP CARD STAYS VISIBLE) ---
+  // --- TWO-TIER DYNAMIC PER-COLUMN SPACING (PROTECT PLAYABLE CARDS; ONLY FOLD LOCKED RUNS ON OVERFLOW) ---
   function computeColumnOffsets(cards, cardWidth, availHeight) {
-    if (!cards.length) return { tops: [], upStep: 44 };
-    const cardHeight = cardWidth * 1.20;
+    if (!cards.length) {
+      return { tops: [], steps: [], foldedHidden: new Set(), foldBadges: new Map(), upStep: 44 };
+    }
+    const cardHeight = cardWidth * 1.08;
     const maxStackH = Math.max(cardHeight + 12, availHeight - 10);
+    const lastIdx = cards.length - 1;
+    const movableStart = getTopOfMovableRun([cards], 0, lastIdx);
 
-    let downStep = Math.max(6, Math.min(10, Math.round(cardHeight * 0.08)));
-    let upStep   = Math.max(28, Math.min(46, Math.round(cardHeight * 0.34)));
+    const baseDownStep = Math.max(6, Math.min(10, Math.round(cardHeight * 0.08)));
+    const baseUpStep   = Math.max(28, Math.min(46, Math.round(cardHeight * 0.36)));
 
-    const numDown = cards.slice(0, -1).filter(c => !c.faceUp).length;
-    const numUp   = cards.length - 1 - numDown;
+    let downStep    = baseDownStep;
+    let lockedStep  = baseUpStep;
+    let movableStep = baseUpStep;
+    const foldedHidden = new Set();
+    const foldBadges   = new Map();
+
+    const stepForIndex = (i, dStep, lStep, mStep) => {
+      if (!cards[i].faceUp) return dStep;
+      if (i < movableStart) {
+        if (foldedHidden.has(i)) return 0;
+        if (foldBadges.has(i)) return Math.max(lStep, 22);
+        return lStep;
+      }
+      return mStep;
+    };
+
+    const calcTotalH = (dStep, lStep, mStep) => {
+      let h = cardHeight;
+      for (let i = 0; i < lastIdx; i++) {
+        h += stepForIndex(i, dStep, lStep, mStep);
+      }
+      return h;
+    };
+
+    let numDown = 0;
+    let numLocked = 0;
+    let numMovable = 0;
+    for (let i = 0; i < lastIdx; i++) {
+      if (!cards[i].faceUp) numDown++;
+      else if (i < movableStart) numLocked++;
+      else numMovable++;
+    }
 
     // 1. Compress face-down backs first (keeping >= 6px so hidden stacks remain distinct)
-    if (cardHeight + numDown * downStep + numUp * upStep > maxStackH && numDown > 0) {
-      const availForDown = maxStackH - cardHeight - numUp * upStep;
-      downStep = Math.max(6, Math.min(downStep, Math.floor(availForDown / numDown)));
+    if (calcTotalH(downStep, lockedStep, movableStep) > maxStackH && numDown > 0) {
+      const over = calcTotalH(downStep, lockedStep, movableStep) - maxStackH;
+      downStep = Math.max(6, downStep - Math.ceil(over / numDown));
     }
 
-    // 2. Smoothly compress face-up gaps proportionally so no cards vanish or overflow the dock
-    if (cardHeight + numDown * downStep + numUp * upStep > maxStackH && numUp > 0) {
-      const availForUp = maxStackH - cardHeight - numDown * downStep;
-      upStep = Math.max(16, Math.floor(availForUp / numUp));
+    // 2. Compress locked face-up cards next so playable/movable cards stay large
+    if (calcTotalH(downStep, lockedStep, movableStep) > maxStackH && numLocked > 0) {
+      const over = calcTotalH(downStep, lockedStep, movableStep) - maxStackH;
+      lockedStep = Math.max(13, lockedStep - Math.ceil(over / numLocked));
     }
 
-    // 3. Final clamp for very tall 18+ card columns
-    const totalH = cardHeight + numDown * downStep + numUp * upStep;
+    // 3. Overflow fallback: fold ONLY the interior of long LOCKED same-suit descending runs (4+ cards)
+    //    Playable/movable cards are NEVER folded, so hints and mid-run splits always stay 100% visible.
+    if (calcTotalH(downStep, lockedStep, movableStep) > maxStackH && movableStart >= 4) {
+      let runStart = 0;
+      while (runStart < movableStart) {
+        if (!cards[runStart].faceUp) {
+          runStart++;
+          continue;
+        }
+        let runEnd = runStart;
+        while (
+          runEnd + 1 < movableStart &&
+          cards[runEnd + 1].faceUp &&
+          cards[runEnd].suit === cards[runEnd + 1].suit &&
+          cards[runEnd].rank === cards[runEnd + 1].rank + 1
+        ) {
+          runEnd++;
+        }
+        const runLen = runEnd - runStart + 1;
+        if (runLen >= 4) {
+          for (let k = runStart + 1; k < runEnd; k++) {
+            foldedHidden.add(k);
+          }
+          foldBadges.set(runStart, runLen - 2);
+        }
+        runStart = runEnd + 1;
+      }
+
+      // If folding locked runs freed up extra room, relax lockedStep back up for better legibility
+      if (foldedHidden.size > 0) {
+        let regularLocked = 0;
+        let fixedLockedH = 0;
+        for (let i = 0; i < Math.min(lastIdx, movableStart); i++) {
+          if (!cards[i].faceUp || foldedHidden.has(i)) continue;
+          if (foldBadges.has(i)) fixedLockedH += Math.max(22, 0);
+          else regularLocked++;
+        }
+        if (regularLocked > 0) {
+          const availForRegularLocked = maxStackH - cardHeight - numDown * downStep - numMovable * movableStep - fixedLockedH;
+          lockedStep = Math.max(13, Math.min(baseUpStep, Math.floor(availForRegularLocked / regularLocked)));
+        }
+      }
+    }
+
+    // 4. Smoothly compress movable cards if the column still exceeds available height
+    if (calcTotalH(downStep, lockedStep, movableStep) > maxStackH && numMovable > 0) {
+      const over = calcTotalH(downStep, lockedStep, movableStep) - maxStackH;
+      movableStep = Math.max(18, movableStep - Math.ceil(over / numMovable));
+    }
+
+    // 5. Final proportional clamp for extreme 18+ fragmented columns (never collide with dock)
+    const totalH = calcTotalH(downStep, lockedStep, movableStep);
     if (totalH > maxStackH && cards.length > 1) {
       const scale = Math.max(12, maxStackH - cardHeight) / Math.max(1, totalH - cardHeight);
-      downStep = Math.max(4, downStep * scale);
-      upStep   = Math.max(14, upStep * scale);
+      downStep    = Math.max(4, downStep * scale);
+      lockedStep  = Math.max(10, lockedStep * scale);
+      movableStep = Math.max(14, movableStep * scale);
     }
 
     const tops = [0];
+    const steps = [];
     let y = 0;
-    for (let i = 0; i < cards.length - 1; i++) {
-      y += cards[i].faceUp ? upStep : downStep;
+    for (let i = 0; i < lastIdx; i++) {
+      const s = stepForIndex(i, downStep, lockedStep, movableStep);
+      steps.push(Math.floor(s));
+      y += s;
       tops.push(Math.round(y));
     }
-    return { tops, upStep: Math.floor(upStep) };
+    // Bottom card always has its full unobstructed card face, so never shrink its rank
+    steps.push(48);
+
+    return {
+      tops,
+      steps,
+      foldedHidden,
+      foldBadges,
+      upStep: Math.floor(Math.min(lockedStep, movableStep))
+    };
   }
 
   function layoutAllColumnPositions() {
@@ -1124,12 +1248,34 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       const colEl = colEls[colIdx];
       const cards = gameState.tableau[colIdx];
       const cardWidth = colEl.clientWidth || 90;
-      const { tops, upStep } = computeColumnOffsets(cards, cardWidth, availH);
-      colEl.style.setProperty('--ss-col-up-step', `${Math.max(14, upStep)}px`);
+      const { tops, steps, foldedHidden, foldBadges, upStep } = computeColumnOffsets(cards, cardWidth, availH);
+      colEl.style.setProperty('--ss-col-up-step', `${Math.max(12, upStep)}px`);
       const cardDomList = colEl.querySelectorAll('.ss-card');
       cardDomList.forEach((el, i) => {
+        const isFolded = foldedHidden.has(i);
+        const badgeCount = foldBadges.get(i) || 0;
+        el.classList.toggle('is-locked-folded', isFolded);
+        el.classList.toggle('is-locked-fold-head', badgeCount > 0);
         el.style.top = `${tops[i] ?? 0}px`;
         el.style.zIndex = String(i + 2);
+        el.style.setProperty('--ss-card-step', `${Math.max(12, steps[i] ?? 44)}px`);
+
+        const headEl = el.querySelector('.ss-card-head');
+        if (headEl) {
+          let pill = headEl.querySelector('.ss-locked-fold-pill');
+          if (badgeCount > 0) {
+            if (!pill) {
+              pill = document.createElement('span');
+              pill.className = 'ss-locked-fold-pill';
+              const suitMini = headEl.querySelector('.ss-suit-mini');
+              headEl.insertBefore(pill, suitMini || null);
+            }
+            pill.textContent = `⋮ ${badgeCount}`;
+            pill.title = `${badgeCount} locked cards in sequence`;
+          } else if (pill) {
+            pill.remove();
+          }
+        }
       });
     }
     refreshActiveHintArrow();
@@ -1625,6 +1771,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       clone.style.top = `${i * dragStep}px`;
       clone.style.width = `${firstRect.width}px`;
       clone.style.zIndex = String(i + 1);
+      clone.style.setProperty('--ss-card-step', i < cards.length - 1 ? `${Math.max(16, dragStep)}px` : '48px');
       stackWrap.appendChild(clone);
       sourceEls[i].classList.add('is-dragging-hidden');
     });
@@ -2015,22 +2162,15 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     });
 
     const dstCards = gameState.tableau[best.dstCol];
-    let dstLabel = 'empty space';
     if (dstCards.length === 0) {
       colEls[best.dstCol].classList.add('is-hint-dest');
     } else {
       const topDst = dstCards[dstCards.length - 1];
-      dstLabel = `${RANK_LABELS[topDst.rank]}${SUIT_META[topDst.suit].symbol}`;
       colEls[best.dstCol].querySelector(`[data-card-id="${topDst.id}"]`)?.classList.add('is-hint-dest');
     }
 
     drawHintArrowForMove(best);
-    showToast(
-      `💡 Move ${leadLabel} onto ${dstLabel}`,
-      0,
-      () => commitMove(best.srcCol, best.cardIdx, best.dstCol, true),
-      'Move it'
-    );
+    showMoveHintToast(best);
   }
 
   // --- NEW GAME & OPTIONS MODAL ---
