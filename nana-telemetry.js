@@ -227,6 +227,52 @@ function evaluateFamilyBatteryChatAlerts() {
   }
 }
 
+// --- 1B. REPEAT-CALL / RESTLESSNESS GENTLE FAMILY HEADS-UP ---
+const restlessnessEvents = { call: [], chat: [] };
+function reportNanaRestlessnessEvent(kind, detail = '') {
+  if (role !== 'nana' || NanaCore.isTelemetryPaused?.()) return;
+  if (settings.restlessnessAlertsEnabled === false) return;
+  if (!firebaseConnected || !state.settingsLoaded) return;
+
+  const now = Date.now();
+  const hr = new Date(now).getHours();
+  if (settings.restlessnessEveningOnly !== false) {
+    const startHr = Number(settings.eveningCalmStartHour ?? 16);
+    if (hr < startHr || hr >= 22) return;
+  }
+
+  const bucket = restlessnessEvents[kind];
+  if (!bucket) return;
+  const windowMin = Math.max(5, Number(settings.restlessnessWindowMin ?? 15) || 15);
+  const windowMs = windowMin * 60000;
+  const threshold = Math.max(2, Number(settings.restlessnessThreshold ?? 3) || 3);
+  const cooldownMs = Math.max(15, Number(settings.restlessnessCooldownMin ?? 45) || 45) * 60000;
+
+  bucket.push(now);
+  while (bucket.length && (now - bucket[0] > windowMs)) bucket.shift();
+  if (bucket.length < threshold) return;
+
+  const count = bucket.length;
+  let shouldPost = false;
+  runTransaction(refs.alerts, current => {
+    shouldPost = false;
+    const cur = (current && typeof current === 'object') ? { ...current } : {};
+    const lastSent = Number(cur.lastRestlessnessAlertAt || 0);
+    if (Date.now() - lastSent < cooldownMs) return;
+    shouldPost = true;
+    return { ...cur, lastRestlessnessAlertAt: Date.now(), lastRestlessnessKind: kind };
+  }).then(txRes => {
+    if (txRes.committed && shouldPost) {
+      const msg = kind === 'call'
+        ? `💛 Gentle heads-up: Nana has tried calling ${count} times in the last ${windowMin} mins${detail ? ` (last tried ${detail})` : ''}. She may be feeling a little unsettled — a quick reassuring call or voice note could help.`
+        : `💛 Gentle heads-up: Nana has sent ${count} messages in the last ${windowMin} mins. She may be feeling a little unsettled — worth checking in if someone is free.`;
+      bucket.length = 0;
+      return postSystemFamilyChatAlert(msg);
+    }
+  }).catch(() => {});
+}
+hooks.reportNanaRestlessnessEvent = reportNanaRestlessnessEvent;
+
 onValue(refs.alerts, snap => {
   state.alertsSnap = snap.val() || {};
   alertsLoaded = true;
@@ -863,12 +909,16 @@ export function readTabletBatteryStatus() {
 }
 if (role === 'nana') readTabletBatteryStatus();
 
+const pendingHourlyTouches = {};
+
 export function recordTouchActivity(customActivity = null) {
   state.lastActivityOrCallMs = Date.now();
   if (role !== 'nana' || NanaCore.isTelemetryPaused?.()) return;
   const now = Date.now();
   const minGapMs = NanaCore.isLowPowerMode() ? 30000 : 15000;
   if (!customActivity && (now - lastTouchWriteMs < minGapMs)) return;
+  const hrKey = `h${new Date(now).getHours()}`;
+  pendingHourlyTouches[hrKey] = (pendingHourlyTouches[hrKey] || 0) + 1;
   const { batteryLevel, isCharging } = readTabletBatteryStatus();
   if (!prevPresenceReady) return;
   lastTouchWriteMs = now;
@@ -1478,11 +1528,90 @@ function renderRyanControlsInsights() {
     metaEl.style.color = issueList.length ? '#fca5a5' : '#38bdf8';
   }
 
+  // Build Time-of-Day & Evening (Sundowning) Activity Pattern (7-day rollup + today)
+  const last7Keys = dayKeys.slice(0, 7);
+  const aggHours = new Array(24).fill(0);
+  const todayHours = new Array(24).fill(0);
+  last7Keys.forEach(k => {
+    const ht = usage[k]?.hourlyTouches || {};
+    for (let h = 0; h < 24; h++) {
+      const v = Number(ht[`h${h}`]) || 0;
+      aggHours[h] += v;
+      if (k === todayKey) todayHours[h] += v;
+    }
+  });
+  const sumRange = (arr, start, end) => {
+    let s = 0;
+    for (let h = start; h < end; h++) s += arr[h] || 0;
+    return s;
+  };
+  const total7d = aggHours.reduce((a, b) => a + b, 0);
+  const morn7d = sumRange(aggHours, 6, 12);
+  const aft7d = sumRange(aggHours, 12, 16);
+  const eve7d = sumRange(aggHours, 16, 22);
+  const night7d = total7d - morn7d - aft7d - eve7d;
+  const evePct = total7d > 0 ? Math.round((eve7d / total7d) * 100) : 0;
+  let peakEveHr = -1, peakEveVal = 0;
+  for (let h = 16; h < 22; h++) {
+    if (aggHours[h] > peakEveVal) { peakEveVal = aggHours[h]; peakEveHr = h; }
+  }
+  const maxBar = Math.max(1, ...aggHours.slice(6, 23));
+  const barsHtml = Array.from({ length: 17 }, (_, idx) => {
+    const h = idx + 6; // 06:00 .. 22:00
+    const val = aggHours[h];
+    const pctH = Math.max(4, Math.round((val / maxBar) * 100));
+    const isEve = h >= 16 && h < 22;
+    const col = isEve ? '#f59e0b' : '#38bdf8';
+    const lbl = (h === 6 || h === 12 || h === 16 || h === 19 || h === 22) ? `${h}` : '';
+    return `<div title="${String(h).padStart(2,'0')}:00 — ${val} touches (7d)" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:54px;gap:2px;">
+      <div style="width:100%;height:${pctH}%;background:${col};opacity:${val > 0 ? '0.92' : '0.18'};border-radius:3px 3px 0 0;"></div>
+      <span style="font-size:0.62rem;color:${isEve ? '#fcd34d' : '#94a3b8'};height:10px;line-height:10px;">${lbl}</span>
+    </div>`;
+  }).join('');
+  const patternSummaryHtml = total7d > 0
+    ? `<div style="font-size:0.8rem;color:#cbd5e1;margin-bottom:6px;">
+         ☀️ Morn <b>${morn7d}</b> • 🌤️ Aft <b>${aft7d}</b> • <span style="color:#fcd34d;font-weight:800;">🌅 Eve (4–10pm) ${eve7d} (${evePct}%)</span>${night7d > 0 ? ` • 🌙 Night <b>${night7d}</b>` : ''}
+         ${peakEveHr >= 0 ? `<br><span style="color:#fde68a;">Peak evening hour: <b>${String(peakEveHr).padStart(2,'0')}:00–${String(peakEveHr + 1).padStart(2,'0')}:00</b></span>` : ''}
+       </div>
+       <div style="display:flex;align-items:flex-end;gap:3px;padding:6px 6px 2px;background:rgba(15,23,42,0.75);border:1px solid #334155;border-radius:8px;margin-bottom:10px;">${barsHtml}</div>`
+    : `<div style="font-size:0.8rem;color:#94a3b8;margin-bottom:10px;">Collecting time-of-day touch patterns (amber = 4pm–10pm evening window)...</div>`;
+
+  const patToday = todayRec.patienceStats || {};
+  const pat7d = { moves: 0, suits: 0, wins: 0, hints: 0, autoHints: 0, stuckTaps: 0, games: 0 };
+  let patLatestSnap = null;
+  last7Keys.forEach(k => {
+    const d = usage[k] || {};
+    const ps = d.patienceStats || {};
+    pat7d.games += Number(d.patienceGames) || 0;
+    pat7d.moves += Number(ps.moves) || 0;
+    pat7d.suits += Number(ps.suits) || 0;
+    pat7d.wins += Number(ps.wins) || 0;
+    pat7d.hints += Number(ps.hints) || 0;
+    pat7d.autoHints += Number(ps.autoHints) || 0;
+    pat7d.stuckTaps += Number(ps.stuckTaps) || 0;
+    if (!patLatestSnap && ps.lastBoard) patLatestSnap = ps.lastBoard;
+  });
+  const patStuckRate = pat7d.moves > 0 ? Math.round((pat7d.stuckTaps / (pat7d.moves + pat7d.stuckTaps)) * 100) : 0;
+  const patSnapTxt = patLatestSnap
+    ? `Latest board: <b>${patLatestSnap.suitsCount || 1}-Suit</b> • <b>${patLatestSnap.completed || 0}/8 suits</b> • ${patLatestSnap.moves || 0} moves • ${patLatestSnap.dealsLeft ?? '?'} deals left`
+    : 'No recent Patience board recorded yet';
+  const patTrackerHtml = `
+    <div style="font-weight:900;color:#86efac;font-size:0.88rem;margin:8px 0 4px;">🕷️ Patience (Solitaire) Tracker (Today / ${Math.max(1, last7Keys.length)}d)</div>
+    <div style="background:rgba(15,23,42,0.75);border:1px solid #334155;border-radius:8px;padding:7px 9px;font-size:0.8rem;color:#cbd5e1;margin-bottom:10px;line-height:1.45;">
+      <div>${patSnapTxt}</div>
+      <div>Today: <b>${Number(patToday.moves) || 0}</b> moves • <b>${Number(patToday.suits) || 0}</b> suits • <b>${Number(patToday.wins) || 0}</b> wins • 💡 ${Number(patToday.hints) || 0} hints (${Number(patToday.autoHints) || 0} auto) • ⚠️ ${Number(patToday.stuckTaps) || 0} stuck taps</div>
+      <div style="color:#94a3b8;">7d Total: ${pat7d.games} games • ${pat7d.moves} moves • ${pat7d.suits} suits • ${pat7d.wins} wins • Stuck-tap rate: <b style="color:${patStuckRate > 35 ? '#fca5a5' : '#4ade80'};">${patStuckRate}%</b></div>
+    </div>
+  `;
+
   card.innerHTML = `
     <div style="font-weight:900;color:#fef08a;margin-bottom:6px;">📊 Nana's Daily Video, Radio &amp; Patience Use</div>
     <div style="font-size:0.9rem;color:#bae6fd;font-weight:800;margin-bottom:6px;">
       Today: 🎬 ${formatMediaDurationNearest5m(todayRec.videoSec)} &nbsp;•&nbsp; 🎻 ${formatMediaDurationNearest5m(todayRec.radioSec)} &nbsp;•&nbsp; 🕷️ ${fmtPatienceMin(todayRec.patienceSec)} (${fmtGames(todayRec.patienceGames)})
     </div>
+    ${patTrackerHtml}
+    <div style="font-weight:900;color:#fcd34d;font-size:0.88rem;margin:8px 0 4px;">🌅 Evening &amp; Time-of-Day Activity (Last ${Math.max(1, last7Keys.length)}d)</div>
+    ${patternSummaryHtml}
     <details style="margin-bottom:10px;font-size:0.82rem;color:#cbd5e1;">
       <summary style="cursor:pointer;color:#93c5fd;font-weight:700;">📅 Daily History (${dayKeys.length}d)</summary>
       <div style="margin-top:4px;background:rgba(15,23,42,0.75);border:1px solid #334155;border-radius:8px;padding:6px 8px;max-height:150px;overflow-y:auto;">${historyRows}</div>
@@ -1509,6 +1638,8 @@ if (role === 'nana') {
   let pendingRadioSec = 0;
   let pendingPatienceSec = 0;
   let pendingPatienceGames = 0;
+  let pendingPatStats = { moves: 0, suits: 0, wins: 0, hints: 0, autoHints: 0, stuckTaps: 0 };
+  let pendingPatLastBoard = null;
   let lastUsageTickMs = Date.now();
   let lastTrackedVideoTime = -1;
   let lastFlushMs = Date.now();
@@ -1520,26 +1651,53 @@ if (role === 'nana') {
       pendingRadioSec = 0;
       pendingPatienceSec = 0;
       pendingPatienceGames = 0;
+      pendingPatStats = { moves: 0, suits: 0, wins: 0, hints: 0, autoHints: 0, stuckTaps: 0 };
+      pendingPatLastBoard = null;
+      Object.keys(pendingHourlyTouches).forEach(k => delete pendingHourlyTouches[k]);
       return;
     }
     const addV = Math.floor(pendingVideoSec);
     const addR = Math.floor(pendingRadioSec);
     const addP = Math.floor(pendingPatienceSec);
     const addG = Math.floor(pendingPatienceGames);
-    if (addV <= 0 && addR <= 0 && addP <= 0 && addG <= 0) return;
+    const touchEntries = Object.entries(pendingHourlyTouches).filter(([, v]) => v > 0);
+    const patSnap = { ...pendingPatStats };
+    const hasPatStats = Object.values(patSnap).some(v => v > 0) || !!pendingPatLastBoard;
+    if (addV <= 0 && addR <= 0 && addP <= 0 && addG <= 0 && !touchEntries.length && !hasPatStats) return;
     pendingVideoSec -= addV;
     pendingRadioSec -= addR;
     pendingPatienceSec -= addP;
     pendingPatienceGames -= addG;
+    const patBoardSnap = pendingPatLastBoard;
+    pendingPatStats = { moves: 0, suits: 0, wins: 0, hints: 0, autoHints: 0, stuckTaps: 0 };
+    pendingPatLastBoard = null;
+    const touchSnapshot = Object.fromEntries(touchEntries);
+    touchEntries.forEach(([k]) => delete pendingHourlyTouches[k]);
     const dayKey = getUsageDateKey();
     runTransaction(refs.dailyUsage, current => {
       const next = (current && typeof current === 'object') ? { ...current } : {};
       const curDay = (next[dayKey] && typeof next[dayKey] === 'object') ? next[dayKey] : {};
+      const mergedHourly = { ...(curDay.hourlyTouches || {}) };
+      Object.entries(touchSnapshot).forEach(([k, v]) => {
+        mergedHourly[k] = (Number(mergedHourly[k]) || 0) + v;
+      });
+      const curPs = (curDay.patienceStats && typeof curDay.patienceStats === 'object') ? curDay.patienceStats : {};
+      const mergedPs = {
+        moves: (Number(curPs.moves) || 0) + patSnap.moves,
+        suits: (Number(curPs.suits) || 0) + patSnap.suits,
+        wins: (Number(curPs.wins) || 0) + patSnap.wins,
+        hints: (Number(curPs.hints) || 0) + patSnap.hints,
+        autoHints: (Number(curPs.autoHints) || 0) + patSnap.autoHints,
+        stuckTaps: (Number(curPs.stuckTaps) || 0) + patSnap.stuckTaps,
+        lastBoard: patBoardSnap || curPs.lastBoard || null
+      };
       next[dayKey] = {
         videoSec: (Number(curDay.videoSec) || 0) + addV,
         radioSec: (Number(curDay.radioSec) || 0) + addR,
         patienceSec: (Number(curDay.patienceSec) || 0) + addP,
         patienceGames: (Number(curDay.patienceGames) || 0) + addG,
+        hourlyTouches: mergedHourly,
+        patienceStats: mergedPs,
         updatedAt: Date.now()
       };
       // Keep most recent 30 days
@@ -1553,12 +1711,37 @@ if (role === 'nana') {
       pendingRadioSec += addR;
       pendingPatienceSec += addP;
       pendingPatienceGames += addG;
+      Object.keys(patSnap).forEach(k => { pendingPatStats[k] += patSnap[k]; });
+      if (patBoardSnap && !pendingPatLastBoard) pendingPatLastBoard = patBoardSnap;
+      Object.entries(touchSnapshot).forEach(([k, v]) => {
+        pendingHourlyTouches[k] = (pendingHourlyTouches[k] || 0) + v;
+      });
     });
   };
 
   hooks.onPatienceGameStarted = () => {
     pendingPatienceGames += 1;
     flushDailyUsage();
+  };
+
+  hooks.onPatienceStatsEvent = (type, meta = {}) => {
+    if (NanaCore.isTelemetryPaused?.()) return;
+    if (type === 'move') pendingPatStats.moves += 1;
+    else if (type === 'suit_completed') pendingPatStats.suits += Math.max(1, Number(meta.count) || 1);
+    else if (type === 'win') pendingPatStats.wins += 1;
+    else if (type === 'hint') pendingPatStats.hints += 1;
+    else if (type === 'auto_hint') pendingPatStats.autoHints += 1;
+    else if (type === 'stuck_tap') pendingPatStats.stuckTaps += 1;
+    if (meta && typeof meta === 'object') {
+      pendingPatLastBoard = {
+        suitsCount: Number(meta.suitsCount) || 1,
+        completed: Number(meta.completed) || 0,
+        moves: Number(meta.moves) || 0,
+        dealsLeft: meta.dealsLeft != null ? Number(meta.dealsLeft) : null,
+        at: Date.now()
+      };
+    }
+    if (type === 'win' || type === 'suit_completed') flushDailyUsage();
   };
 
   setInterval(() => {
