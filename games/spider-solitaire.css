@@ -152,13 +152,13 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 46px;
-  padding: 0 14px;
+  min-height: 44px;
+  padding: 0 12px;
   border-radius: 12px;
-  border: 2.5px solid #ffffff;
+  border: 2px solid rgba(255, 255, 255, 0.72);
   background: rgba(15, 23, 42, 0.65);
   color: #ffffff;
-  font-size: clamp(1rem, 1.5vw, 1.2rem);
+  font-size: clamp(0.92rem, 1.4vw, 1.1rem);
   font-weight: 900;
   cursor: pointer;
   white-space: nowrap;
@@ -174,7 +174,7 @@
   width: 100%;
   max-width: 1560px;
   margin: 0 auto;
-  padding: clamp(8px, 1.1vh, 14px) clamp(6px, 1.1vw, 16px) 6px;
+  padding: clamp(8px, 1.1vh, 14px) clamp(6px, 1.1vw, 16px) 14px;
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: clamp(4px, 0.8vw, 11px);
@@ -186,11 +186,8 @@
   height: 100%;
   min-width: 0;
 }
-.nana-spider-root .ss-col.is-expanded {
-  z-index: 25;
-}
 
-/* Empty column slot (MobilityWare clean white-bordered green rectangle) */
+/* Empty column slot */
 .nana-spider-root .ss-slot-outline {
   position: absolute;
   top: 0;
@@ -207,15 +204,24 @@
 
 .nana-spider-root .ss-col.is-valid-drop .ss-slot-outline {
   border-color: #4ade80;
-  background: rgba(74, 222, 128, 0.22);
-  box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.7), inset 0 0 14px rgba(74, 222, 128, 0.25);
+  border-width: 4px;
+  background: rgba(74, 222, 128, 0.32);
+  box-shadow:
+    0 0 0 5px rgba(74, 222, 128, 0.85),
+    0 0 26px rgba(74, 222, 128, 0.85),
+    inset 0 0 16px rgba(74, 222, 128, 0.35);
+  animation: ssPulseValidDrop 0.85s ease-in-out infinite alternate;
 }
 
 .nana-spider-root .ss-col.is-drop-target .ss-slot-outline,
 .nana-spider-root .ss-col.is-hint-dest .ss-slot-outline {
   border-color: var(--ss-gold);
-  background: rgba(250, 204, 21, 0.24);
-  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.65), inset 0 0 18px rgba(250, 204, 21, 0.3);
+  border-width: 4px;
+  background: rgba(250, 204, 21, 0.32);
+  box-shadow:
+    0 0 0 5px rgba(250, 204, 21, 0.9),
+    0 0 28px rgba(250, 204, 21, 0.9),
+    inset 0 0 20px rgba(250, 204, 21, 0.35);
 }
 
 /* --- PLAYING CARD (MOBILITYWARE JUMBO LARGE-PRINT ANATOMY) --- */
@@ -231,7 +237,6 @@
   cursor: default;
 }
 
-/* Face-up crisp white card with high-contrast top-edge divider */
 .nana-spider-root .ss-card.face-up {
   background: #ffffff;
   border: 2px solid #94a3b8;
@@ -247,11 +252,19 @@
   cursor: grab;
 }
 
+/* High-contrast glow on legal drop targets while dragging */
 .nana-spider-root .ss-card.face-up.is-valid-drop {
-  border-color: #22c55e;
+  border-color: #16a34a;
+  border-width: 3px;
   box-shadow:
-    0 0 0 4px rgba(74, 222, 128, 0.9),
-    0 0 18px rgba(74, 222, 128, 0.55);
+    0 0 0 5px #4ade80,
+    0 0 26px rgba(74, 222, 128, 0.95) !important;
+  animation: ssPulseValidDrop 0.85s ease-in-out infinite alternate;
+}
+
+@keyframes ssPulseValidDrop {
+  from { filter: brightness(1); }
+  to   { filter: brightness(1.1); }
 }
 
 /* Configurable inactive shading for face-up cards locked behind the active movable stack */
@@ -289,27 +302,27 @@
   opacity: var(--ss-locked-opacity);
 }
 
-/* Top header strip: EXTRA-LARGE bold rank top-left + crisp suit pip top-right */
+/* Top header strip: scaled safely to --ss-col-up-step so 9 and Q never clip */
 .nana-spider-root .ss-card-head {
   width: 100%;
-  padding: 2.2% 6% 0 6%;
+  padding: 2px 6% 0 6%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  line-height: 0.95;
+  line-height: 1.02;
   flex-shrink: 0;
 }
 
 .nana-spider-root .ss-rank {
-  font-size: min(clamp(18px, 2.75vw, 38px), calc(var(--ss-col-up-step, 44px) * 0.78));
+  font-size: min(clamp(16px, 2.65vw, 36px), calc(var(--ss-col-up-step, 44px) * 0.70));
   font-weight: 900;
-  letter-spacing: -0.06em;
-  line-height: 0.95;
+  letter-spacing: -0.05em;
+  line-height: 1.02;
 }
 
 .nana-spider-root .ss-suit-mini {
-  width: min(clamp(15px, 2.25vw, 30px), calc(var(--ss-col-up-step, 44px) * 0.72));
-  height: min(clamp(15px, 2.25vw, 30px), calc(var(--ss-col-up-step, 44px) * 0.72));
+  width: min(clamp(13px, 2.1vw, 28px), calc(var(--ss-col-up-step, 44px) * 0.64));
+  height: min(clamp(13px, 2.1vw, 28px), calc(var(--ss-col-up-step, 44px) * 0.64));
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -334,7 +347,7 @@
   fill: var(--ss-ink-red);
 }
 
-/* Main lower face: Giant centerpiece suit pip OR illustrated royal portrait for J / Q / K */
+/* Main lower face */
 .nana-spider-root .ss-card-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -376,12 +389,14 @@
   display: block;
 }
 
-/* Face-down classic MobilityWare Red Spider Card Back */
+/* Face-down card back: rich dark crimson edge so stacked hidden cards stand out clearly */
 .nana-spider-root .ss-card.face-down {
-  background: #ffffff;
-  border: 1.5px solid #9ca3af;
-  padding: clamp(2px, 0.35vw, 4px);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+  background: #7f1d1d;
+  border: 1.5px solid #450a0a;
+  padding: 2px;
+  box-shadow:
+    0 -1px 0 rgba(254, 226, 226, 0.28),
+    0 1px 4px rgba(0, 0, 0, 0.48);
 }
 
 .nana-spider-root .ss-back-inner {
@@ -389,7 +404,7 @@
   height: 100%;
   border-radius: calc(var(--ss-card-radius) - 3px);
   background:
-    radial-gradient(circle at 50% 42%, #e02d2d 0%, #b91c1c 62%, #8c1212 100%);
+    radial-gradient(circle at 50% 42%, #dc2626 0%, #991b1b 62%, #691010 100%);
   border: 1.5px solid rgba(255, 224, 178, 0.48);
   display: flex;
   align-items: center;
@@ -421,18 +436,21 @@
   display: block;
 }
 
-/* Highlighting for drop target, hint source/dest, and gentle invalid wiggle */
+/* Highlighting for active drop target, hint source/dest, and gentle invalid wiggle */
 .nana-spider-root .ss-card.is-drop-highlight {
-  box-shadow: 0 0 0 3.5px var(--ss-gold), 0 8px 20px rgba(250, 204, 21, 0.5) !important;
+  border-color: var(--ss-gold-strong);
+  box-shadow: 0 0 0 5px var(--ss-gold), 0 8px 26px rgba(250, 204, 21, 0.85) !important;
 }
 
 .nana-spider-root .ss-card.is-hint-src {
-  box-shadow: 0 0 0 4px #38bdf8, 0 0 22px rgba(56, 189, 248, 0.85) !important;
+  border-color: #0ea5e9;
+  box-shadow: 0 0 0 5px #38bdf8, 0 0 28px rgba(56, 189, 248, 0.95) !important;
   animation: ssPulseHintSrc 0.85s ease-in-out infinite alternate;
 }
 
 .nana-spider-root .ss-card.is-hint-dest {
-  box-shadow: 0 0 0 4px var(--ss-gold), 0 0 22px rgba(250, 204, 21, 0.9) !important;
+  border-color: var(--ss-gold-strong);
+  box-shadow: 0 0 0 5px var(--ss-gold), 0 0 28px rgba(250, 204, 21, 0.95) !important;
   animation: ssPulseHintDest 0.85s ease-in-out infinite alternate;
 }
 
@@ -443,7 +461,7 @@
 
 @keyframes ssPulseHintDest {
   from { filter: brightness(1); }
-  to   { filter: brightness(1.08); }
+  to   { filter: brightness(1.1); }
 }
 
 .nana-spider-root .ss-card.is-dragging-hidden {
@@ -460,6 +478,34 @@
   45%      { transform: translateX(7px); }
   70%      { transform: translateX(-5px); }
   88%      { transform: translateX(4px); }
+}
+
+/* Curved pulsing SVG Hint Arrow Layer */
+.nana-spider-root .ss-hint-arrow-layer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 58;
+  overflow: visible;
+}
+.nana-spider-root .ss-hint-arrow-shadow {
+  stroke: rgba(5, 30, 14, 0.78);
+  stroke-width: 11px;
+  stroke-linecap: round;
+}
+.nana-spider-root .ss-hint-arrow-line {
+  stroke: var(--ss-gold);
+  stroke-width: 6px;
+  stroke-linecap: round;
+  stroke-dasharray: 14 9;
+  animation: ssArrowFlow 0.9s linear infinite;
+  filter: drop-shadow(0 0 8px rgba(250, 204, 21, 0.85));
+}
+@keyframes ssArrowFlow {
+  from { stroke-dashoffset: 23; }
+  to   { stroke-dashoffset: 0; }
 }
 
 /* Floating drag & flight animation layers */
@@ -502,15 +548,15 @@
   width: 100%;
   max-width: 1560px;
   margin: 0 auto;
-  padding: 8px clamp(8px, 1.4vw, 18px) clamp(10px, 1.5vh, 16px);
+  padding: 10px clamp(8px, 1.4vw, 18px) clamp(10px, 1.5vh, 16px);
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: clamp(8px, 1.5vw, 18px);
-  background: linear-gradient(0deg, rgba(4, 22, 10, 0.92) 0%, rgba(7, 34, 15, 0.52) 85%, transparent 100%);
+  background: linear-gradient(0deg, rgba(4, 22, 10, 0.94) 0%, rgba(7, 34, 15, 0.58) 85%, transparent 100%);
 }
 
-/* Unified Big Tappable Deal Cards Button (fanned Red Spider backs + large label) */
+/* Unified Big Tappable Deal Cards Button */
 .nana-spider-root .ss-stock-wrap {
   display: flex;
   align-items: center;
@@ -561,8 +607,9 @@
 }
 
 .nana-spider-root .ss-stock-btn.is-hint-deal {
-  box-shadow: 0 0 0 5px var(--ss-gold), 0 0 28px rgba(250, 204, 21, 0.95);
-  animation: ssPulseHintSrc 0.75s ease-in-out infinite alternate;
+  border-color: #ffffff;
+  box-shadow: 0 0 0 6px var(--ss-gold), 0 0 34px rgba(250, 204, 21, 1);
+  animation: ssPulseHintSrc 0.7s ease-in-out infinite alternate;
 }
 
 .nana-spider-root .ss-stock-empty-slot {
@@ -598,7 +645,7 @@
   white-space: nowrap;
 }
 
-/* Center Action Buttons — Extra-Large, Ultra High-Contrast for Low Vision */
+/* Center Action Buttons */
 .nana-spider-root .ss-actions {
   display: flex;
   align-items: center;
@@ -650,13 +697,19 @@
   border-color: #fef08a;
   color: #ffffff;
 }
-.nana-spider-root .ss-btn-new {
+.nana-spider-root .ss-btn-new,
+.nana-spider-root .ss-btn-keep {
   background: linear-gradient(180deg, #16a34a 0%, #15803d 100%);
   border-color: #ffffff;
   color: #ffffff;
 }
+.nana-spider-root .ss-btn-confirm-new {
+  background: linear-gradient(180deg, #475569 0%, #334155 100%);
+  border-color: #cbd5e1;
+  color: #f8fafc;
+}
 
-/* Right Completed Suit Foundations (8 fanned stacks) */
+/* Right Completed Suit Foundations */
 .nana-spider-root .ss-foundations {
   position: relative;
   display: flex;
@@ -672,21 +725,6 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-}
-
-.nana-spider-root .ss-found-placeholder {
-  height: calc(100% - 6px);
-  aspect-ratio: 1 / 1.38;
-  border-radius: clamp(5px, 0.7vw, 9px);
-  border: 2.5px solid rgba(255, 255, 255, 0.5);
-  background: rgba(0, 0, 0, 0.24);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  color: #ffffff;
-  font-weight: 900;
-  font-size: clamp(0.88rem, 1.25vw, 1.05rem);
 }
 
 .nana-spider-root .ss-found-card {
@@ -721,19 +759,23 @@
 }
 .nana-spider-root .ss-found-pip svg { width: 100%; height: 100%; display: block; }
 
-/* Gentle floating toast notification (large print, auto-fades) */
+/* Floating toast notification with clear optional action pill */
 .nana-spider-root .ss-toast {
   position: absolute;
   left: 50%;
-  bottom: clamp(92px, 13.5vh, 132px);
+  bottom: clamp(96px, 14vh, 136px);
   transform: translateX(-50%) translateY(10px);
-  z-index: 45;
-  padding: 14px 28px;
+  z-index: 62;
+  max-width: calc(100vw - 24px);
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 24px;
   border-radius: 999px;
   background: rgba(5, 20, 10, 0.96);
   border: 3.5px solid var(--ss-gold);
   color: #fef08a;
-  font-size: clamp(1.2rem, 2.1vw, 1.65rem);
+  font-size: clamp(1.15rem, 2vw, 1.55rem);
   font-weight: 900;
   white-space: nowrap;
   pointer-events: none;
@@ -748,11 +790,37 @@
 .nana-spider-root .ss-toast.is-actionable {
   pointer-events: auto;
   cursor: pointer;
-  background: rgba(15, 42, 22, 0.98);
-  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.35), 0 10px 28px rgba(0, 0, 0, 0.7);
+  padding: 10px 14px 10px 24px;
+  background: rgba(10, 34, 18, 0.98);
+  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.4), 0 10px 28px rgba(0, 0, 0, 0.72);
 }
 .nana-spider-root .ss-toast.is-actionable:active {
   transform: translateX(-50%) scale(0.96);
+}
+.nana-spider-root .ss-toast-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 18px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fde047 0%, #facc15 100%);
+  color: #052e16;
+  border: 2.5px solid #ffffff;
+  font-size: 0.92em;
+  font-weight: 900;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+}
+.nana-spider-root .ss-toast.is-deal-prompt .ss-toast-cta {
+  background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
+  color: #ffffff;
+  padding: 9px 22px;
+}
+.nana-spider-root .ss-toast.is-nudging .ss-toast-cta {
+  animation: ssNudgePulse 0.75s ease-in-out infinite alternate;
+}
+@keyframes ssNudgePulse {
+  from { transform: scale(1); box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.7); }
+  to   { transform: scale(1.08); box-shadow: 0 0 0 8px rgba(250, 204, 21, 0); }
 }
 
 /* --- MODALS (NEW GAME / SETTINGS & VICTORY — EXTRA LARGE PRINT) --- */
@@ -893,7 +961,7 @@
 @media (max-width: 780px) {
   .nana-spider-root .ss-topbar { padding: 6px 10px; }
   .nana-spider-root .ss-mode-pill { display: none; }
-  .nana-spider-root .ss-board { padding: 6px 4px 4px; gap: 3px; }
+  .nana-spider-root .ss-board { padding: 6px 4px 10px; gap: 3px; }
   .nana-spider-root .ss-dock {
     grid-template-columns: auto 1fr;
     padding: 6px 8px 10px;
