@@ -343,6 +343,35 @@ hooks.onSettingsChanged.push(() => {
   });
 });
 
+// Protect Care Home Staff button from accidental corner brushes (requires 2s press-and-hold)
+(() => {
+  const staffBtn = $('nana-corner-staff-btn');
+  if (!staffBtn) return;
+  let holdTimer = null;
+  const cancelHold = () => {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    staffBtn.classList.remove('is-holding');
+  };
+  staffBtn.addEventListener('pointerdown', (e) => {
+    if (e.button && e.button !== 0) return;
+    cancelHold();
+    // Force reflow so the 2s CSS fill animation restarts cleanly on every hold
+    void staffBtn.offsetWidth;
+    staffBtn.classList.add('is-holding');
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      staffBtn.classList.remove('is-holding');
+      window.openCareHomeStaffGate?.();
+    }, 2000);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(evt => {
+    staffBtn.addEventListener(evt, cancelHold);
+  });
+})();
+
 let lastContactsRenderSig = null;
 export function renderContacts(connectedList = []) {
   const grid = $('family-grid');

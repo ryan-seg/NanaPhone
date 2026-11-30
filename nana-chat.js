@@ -677,6 +677,9 @@ function syncChatInputDisplay() {
   ph.style.display = (!val.length && !kbOpen) ? 'inline' : 'none';
   typed.textContent = val.replace(/ /g, '\u00A0');
   if (box) box.scrollLeft = box.scrollWidth;
+  document.querySelectorAll('#bulletin-modal .tg-send-btn').forEach(btn => {
+    btn.disabled = !val.trim().length;
+  });
   renderWordSuggestionsBar();
 }
 
@@ -1058,12 +1061,24 @@ window.submitTypedNanaMessage = async () => {
 };
 
 if (role === 'family') {
-  $('family-chat-native-input')?.addEventListener('keydown', (ev) => {
+  const nativeInp = $('family-chat-native-input');
+  const syncFamilySendBtn = () => {
+    const empty = !(nativeInp?.value || '').trim().length;
+    document.querySelectorAll('#bulletin-modal .tg-send-btn').forEach(btn => {
+      btn.disabled = empty;
+    });
+  };
+  syncFamilySendBtn();
+  nativeInp?.addEventListener('input', syncFamilySendBtn);
+  nativeInp?.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();
       window.submitTypedNanaMessage();
+      syncFamilySendBtn();
     }
   });
+} else {
+  syncChatInputDisplay();
 }
 
 window.sendNanaChatMessage = async (rawText) => {
@@ -1935,8 +1950,14 @@ function ensureVoiceRecordOverlay() {
   ov.innerHTML = `
     <div style="font-size:clamp(2.4rem,6vw,3.8rem);font-weight:900;color:#4ade80;letter-spacing:2px;margin-bottom:10px;">🎙️ SPEAK NOW</div>
     <div id="nana-rec-countdown" style="font-size:clamp(1.8rem,4.5vw,2.6rem);font-weight:900;color:#fef08a;margin-bottom:14px;">30s left</div>
-    <div style="width:min(520px,88vw);height:18px;background:#1e293b;border-radius:999px;overflow:hidden;border:2px solid #475569;margin-bottom:12px;">
+    <div style="width:min(520px,88vw);height:18px;background:#1e293b;border-radius:999px;overflow:hidden;border:2px solid #475569;margin-bottom:10px;">
       <div id="nana-rec-progress" style="width:100%;height:100%;background:#22c55e;transition:width 0.25s linear;"></div>
+    </div>
+    <div style="width:min(520px,88vw);display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+      <span id="nana-rec-mic-label" style="font-size:0.95rem;font-weight:800;color:#94a3b8;white-space:nowrap;min-width:118px;text-align:left;">🎤 Listening...</span>
+      <div style="flex:1;height:14px;background:#0f172a;border-radius:999px;overflow:hidden;border:2px solid #334155;">
+        <div id="nana-rec-mic-bar" style="width:8%;height:100%;background:#38bdf8;border-radius:999px;transition:width 0.08s linear, background-color 0.12s ease;"></div>
+      </div>
     </div>
     <div id="nana-rec-auto-status" style="font-size:1.1rem;font-weight:800;color:#bae6fd;min-height:1.5em;margin-bottom:18px;"></div>
     <button type="button" id="nana-rec-done-btn" style="width:min(520px,90vw);padding:22px 18px;border-radius:18px;border:3px solid #fff;background:#16a34a;color:#fff;font-size:1.6rem;font-weight:900;margin-bottom:14px;cursor:pointer;">✅ DONE — SEND NOW</button>
@@ -2106,13 +2127,31 @@ window.startNanaVoiceRecording = async () => {
     const noSpeechDetected = !recManualDone && recVadAvailable && noSpeechCancelMs > 0 && recTotalSpeechMs < 700;
     if (rawElapsedSec < 1.5 || blob.size < 1000 || noSpeechDetected) {
       if ($('tg-send-status')) {
-        $('tg-send-status').innerText = '🎙️ Didn’t hear anything — tap to try again';
-        setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 3500);
+        $('tg-send-status').innerText = '🎙️ Didn’t catch that — tap to try again';
+        setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 4000);
       }
       return;
     }
 
     if ($('tg-send-status')) $('tg-send-status').innerText = '📤 Sending voice message...';
+
+    // Immediate in-thread feedback bubble so Nana sees her message is on its way
+    $('nana-temp-voice-bubble')?.remove();
+    const feedEl = $('bulletin-posts-container');
+    let tempBubble = null;
+    if (feedEl) {
+      tempBubble = document.createElement('div');
+      tempBubble.id = 'nana-temp-voice-bubble';
+      tempBubble.className = 'tg-bubble out';
+      tempBubble.style.cssText = 'opacity:0.92;border-style:dashed;';
+      tempBubble.innerHTML = `
+        <div class="tg-author">Nana</div>
+        <div class="tg-text">🎙️ Sending voice message...</div>
+      `;
+      feedEl.appendChild(tempBubble);
+      feedEl.scrollTop = feedEl.scrollHeight;
+    }
+
     try {
       let uploadBlob = blob;
       let uploadMime = mimeType;
@@ -2140,47 +2179,64 @@ window.startNanaVoiceRecording = async () => {
       const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
 
       if (CONFIG?.googleScriptUrl && SERVICE_TOKEN) {
-        const res = await fetch(CONFIG.googleScriptUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain' },
-          body: JSON.stringify({
-            secret: SERVICE_TOKEN,
-            portalNode: PORTAL_NODE_ID,
-            action: 'nana_voice_reply',
-            author: 'Nana',
-            audioBase64: base64,
-            mimeType: uploadMime,
-            durationSec: uploadDurationSec
-          })
-        });
-        const resJson = await res.json().catch(() => null);
-        if (!res.ok || (resJson && resJson.ok === false)) {
-          throw new Error(resJson?.error || `HTTP ${res.status}`);
+        const abortCtrl = new AbortController();
+        const timeoutId = setTimeout(() => abortCtrl.abort(new Error('Voice upload timed out')), 12000);
+        try {
+          const res = await fetch(CONFIG.googleScriptUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain' },
+            signal: abortCtrl.signal,
+            body: JSON.stringify({
+              secret: SERVICE_TOKEN,
+              portalNode: PORTAL_NODE_ID,
+              action: 'nana_voice_reply',
+              author: 'Nana',
+              audioBase64: base64,
+              mimeType: uploadMime,
+              durationSec: uploadDurationSec
+            })
+          });
+          const resJson = await res.json().catch(() => null);
+          if (!res.ok || (resJson && resJson.ok === false)) {
+            throw new Error(resJson?.error || `HTTP ${res.status}`);
+          }
+        } finally {
+          clearTimeout(timeoutId);
         }
       }
 
       const now = Date.now();
       savedChatScrollTop = null;
       forceScrollBottomNextRender = true;
-      await push(refs.bulletin, {
-        author: 'Nana',
-        fromNana: true,
-        type: 'voice',
-        voiceDurationSec: elapsedSec,
-        text: `🎙️ Voice Message (${elapsedSec}s)`,
-        timestamp: now,
-        readByNanaAt: now
-      });
+      await Promise.race([
+        push(refs.bulletin, {
+          author: 'Nana',
+          fromNana: true,
+          type: 'voice',
+          voiceDurationSec: elapsedSec,
+          text: `🎙️ Voice Message (${elapsedSec}s)`,
+          timestamp: now,
+          readByNanaAt: now
+        }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Firebase push timed out')), 10000))
+      ]);
       hooks.reportNanaRestlessnessEvent?.('chat');
 
+      if (tempBubble) {
+        const textNode = tempBubble.querySelector('.tg-text');
+        if (textNode) textNode.textContent = `✅ Sent ✓ (${elapsedSec}s)`;
+        tempBubble.style.borderStyle = 'solid';
+        setTimeout(() => tempBubble?.remove(), 2200);
+      }
       if ($('tg-send-status')) {
-        $('tg-send-status').innerText = '✅ Voice message sent!';
+        $('tg-send-status').innerText = '✅ Sent ✓';
         setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 3000);
       }
     } catch (err) {
       console.warn('Voice send failed:', err);
+      tempBubble?.remove();
       if ($('tg-send-status')) {
-        $('tg-send-status').innerText = '⚠️ Could not send voice message';
+        $('tg-send-status').innerText = '🎙️ Didn’t catch that — tap to try again';
         setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 5000);
       }
     }
@@ -2258,6 +2314,18 @@ window.startNanaVoiceRecording = async () => {
         const rms = Math.sqrt(sumSq / vadBuf.length);
         const now = Date.now();
         const elapsedMs = now - recStartedAtMs;
+
+        const micBarEl = $('nana-rec-mic-bar');
+        const micLblEl = $('nana-rec-mic-label');
+        if (micBarEl) {
+          const pct = Math.max(6, Math.min(100, Math.round(rms * 650)));
+          micBarEl.style.width = `${pct}%`;
+          micBarEl.style.backgroundColor = pct >= 22 ? '#4ade80' : '#38bdf8';
+        }
+        if (micLblEl) {
+          micLblEl.textContent = rms >= 0.025 ? '🎤 Hearing you!' : '🎤 Listening...';
+          micLblEl.style.color = rms >= 0.025 ? '#4ade80' : '#94a3b8';
+        }
 
         const calTarget = tvGuardMode === 'off' ? 5 : 8;
         if (calSamples < calTarget) {

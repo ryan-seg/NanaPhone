@@ -102,7 +102,9 @@ body.theme-black-cream .tg-send-btn { border-color: #000 !important; }
   animation: pulseMissed 1.4s infinite;
 }
 .gear-pill { font-size: 1.05rem; font-weight: 900; color: var(--text-main); background: var(--bg-card); padding: 8px 12px; border-radius: 12px; border: 2px solid var(--border-main); white-space: nowrap; cursor: pointer; }
-.staff-pill { font-size: 1.05rem; font-weight: 900; color: #e2e8f0; background: #1e293b; padding: 8px 12px; border-radius: 12px; border: 2px solid #38bdf8; white-space: nowrap; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,0.45); flex-shrink: 0; }
+.staff-pill { position: relative; overflow: hidden; font-size: 1.05rem; font-weight: 900; color: #e2e8f0; background: #1e293b; padding: 8px 12px; border-radius: 12px; border: 2px solid #38bdf8; white-space: nowrap; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,0.45); flex-shrink: 0; user-select: none; -webkit-user-select: none; }
+.staff-pill::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: rgba(56, 189, 248, 0.42); pointer-events: none; transition: none; }
+.staff-pill.is-holding::after { width: 100%; transition: width 2s linear; }
 .staff-pill:active { transform: scale(0.95); background: #0284c7; color: #fff; }
 body.theme-black-cream .staff-pill { background: #e0f2fe; color: #000; border-color: #000; }
 
@@ -289,7 +291,12 @@ body.theme-black-cream .todays-call-pill { background: #fff; border-color: #000;
 /* Home Screen Slot #1: Patience (Spider Solitaire) Card */
 .family-card.patience-card {
   background: radial-gradient(circle at 50% 35%, #1e7a38 0%, #0f4c22 70%, #082e14 100%);
-  border-color: #fde047;
+  border-color: #22c55e;
+  box-shadow: 0 8px 22px rgba(22, 163, 74, 0.35);
+}
+.family-card.patience-card .contact-nameplate {
+  border-color: #4ade80;
+  color: #bbf7d0;
 }
 .family-card.patience-card .patience-logo-wrap {
   flex: 1;
@@ -359,7 +366,8 @@ body.theme-black-cream .todays-call-pill { background: #fff; border-color: #000;
 #bulletin-modal.kb-fullscreen #bulletin-posts-container { display: none !important; }
 #bulletin-modal.kb-fullscreen .tg-composer-area { padding-bottom: 6px; border-top: none; }
 #bulletin-modal.kb-fullscreen .tg-flashing-cursor { display: inline-block; }
-.tg-send-btn { height: 60px; padding: 0 30px; background: #22c55e; color: #000; border: 4px solid #fff; border-radius: 28px; font-size: 1.55rem; font-weight: 900; cursor: pointer; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.tg-send-btn { height: 60px; padding: 0 30px; background: #22c55e; color: #000; border: 4px solid #fff; border-radius: 28px; font-size: 1.55rem; font-weight: 900; cursor: pointer; display: flex; align-items: center; gap: 8px; white-space: nowrap; transition: opacity 0.15s ease, filter 0.15s ease; }
+.tg-send-btn:disabled { opacity: 0.38; filter: grayscale(0.55); cursor: default; pointer-events: none; }
 
 #senior-onscreen-keyboard { display: none; width: 100%; flex: 1; min-height: 0; flex-direction: column; justify-content: space-between; gap: 8px; background: var(--bg-panel); padding: 8px 18px 30px 18px; border-top: 4px solid var(--border-accent); z-index: 25; }
 .emoji-fav-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; width: 100%; flex-shrink: 0; }
