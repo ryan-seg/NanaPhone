@@ -234,6 +234,21 @@ const fmtDelay = (sec) => {
           <div class="opt-row">${optBtns('photoScreensaverMaxPhotos', [[10,'Last 10'],[20,'Last 20'],[30,'Last 30'],[40,'Last 40']])}</div>
         </div>
         <div class="settings-card">
+          <div class="settings-label"><span>🌅 Evening Calm Mode (Sundowning Support)</span><span class="lbl-evening-calm-summary" style="color:#fbbf24;font-size:0.9rem;">16:00 – 21:00</span></div>
+          <div class="settings-sub" style="margin-bottom:6px;">Softens evening visuals, stops flashing badges, and favors familiar Google Photos albums in the photo frame during late afternoon &amp; evening.</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('eveningCalmEnabled', [[true,'🌅 Calm Mode ON'],[false,'🚫 Off']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">Evening Window:</div>
+          <div class="opt-row" style="margin-bottom:6px;">
+            <button type="button" class="opt-btn" data-skey="eveningCalmStartHour" data-sval="15" onclick="updateSetting('eveningCalmStartHour', 15)">From 3pm</button>
+            <button type="button" class="opt-btn" data-skey="eveningCalmStartHour" data-sval="16" onclick="updateSetting('eveningCalmStartHour', 16)">From 4pm</button>
+            <button type="button" class="opt-btn" data-skey="eveningCalmStartHour" data-sval="17" onclick="updateSetting('eveningCalmStartHour', 17)">From 5pm</button>
+          </div>
+          <div class="opt-row">
+            <button type="button" class="opt-btn" data-skey="eveningCalmWarmTint" data-sval="true" onclick="toggleSetting('eveningCalmWarmTint')">🕯️ Warm Screen Tint</button>
+            <button type="button" class="opt-btn" data-skey="eveningCalmAlbumsBias" data-sval="true" onclick="toggleSetting('eveningCalmAlbumsBias')">📚 Favor Memory Albums</button>
+          </div>
+        </div>
+        <div class="settings-card">
           <div class="settings-label"><span>🌙 Do Not Disturb (Night Mode)</span><span class="lbl-night-window" style="color:#38bdf8;">21:00 – 08:00</span></div>
           <div class="opt-row" style="margin-bottom:8px;">
             ${optBtns('nightModeEnabled', [[true,'🌙 Night Mode ON'],[false,'☀️ Always Awake']])}
@@ -364,6 +379,17 @@ const fmtDelay = (sec) => {
             <button type="button" class="opt-btn" data-skey="guidedStarPatience" data-sval="true" onclick="toggleSetting('guidedStarPatience')">🕷️ Patience</button>
           </div>
         </div>
+        <div class="settings-card">
+          <div class="settings-label"><span>🕷️ Patience (Spider Solitaire) Controls</span><span class="lbl-patience-summary" style="color:#4ade80;font-size:0.9rem;">Auto-Unlock</span></div>
+          <div class="settings-sub" style="margin-bottom:6px;">Keeps Nana's New Game screen simple. In Auto-Unlock mode, she starts on 1 Suit (Easy) and unlocks 2 Suits after 2 wins (and 4 Suits after 2 wins on 2 Suits).</div>
+          <div class="settings-sub" style="margin-bottom:4px;">Difficulty Availability on Nana's Tablet:</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('patienceUnlockMode', [['auto','🏆 Auto-Unlock'],['1_only','♠ 1 Suit Only'],['all','🔓 All Unlocked']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">Dealing &amp; Hint Assistance:</div>
+          <div class="opt-row">
+            ${optBtns('patienceRelaxedDeal', [[true,'🃏 Easy Dealing ON'],[false,'🏛️ Classic Deal']])}
+            ${optBtns('patienceAutoHint', [[true,'💡 Auto-Hint ON'],[false,'🚫 Auto-Hint Off']])}
+          </div>
+        </div>
       </div>
     </details>
   `;
@@ -469,12 +495,33 @@ export function isCurrentlyInNightWindow() {
 }
 NanaCore.isCurrentlyInNightWindow = isCurrentlyInNightWindow;
 
+export function isCurrentlyInEveningCalmWindow() {
+  if (settings.eveningCalmEnabled === false) return false;
+  if (isCurrentlyInNightWindow()) return false;
+  const h = new Date().getHours();
+  const s = Number(settings.eveningCalmStartHour ?? 16);
+  const e = Number(settings.eveningCalmEndHour ?? settings.nightStartHour ?? 21);
+  return s > e ? (h >= s || h < e) : (h >= s && h < e);
+}
+NanaCore.isCurrentlyInEveningCalmWindow = isCurrentlyInEveningCalmWindow;
+
 let lastClockText = '';
 export function updateClock() {
   const t = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   if (t !== lastClockText) {
     lastClockText = t;
     if ($('night-clock')) $('night-clock').innerText = t;
+  }
+  if (role === 'nana') {
+    const inCalm = isCurrentlyInEveningCalmWindow();
+    const useTint = inCalm && settings.eveningCalmWarmTint !== false;
+    if (useTint && !$('evening-calm-tint')) {
+      const tint = document.createElement('div');
+      tint.id = 'evening-calm-tint';
+      document.body.appendChild(tint);
+    }
+    document.body.classList.toggle('evening-calm-mode', inCalm);
+    document.body.classList.toggle('evening-warm-tint', useTint);
   }
   const nightEl = $('night-dimmer');
   if (nightEl && role === 'nana') {
@@ -811,6 +858,31 @@ export function refreshSettingsUI() {
   });
   document.querySelectorAll('.lbl-night-window').forEach(e => {
     e.innerText = settings.nightModeEnabled ? `${String(nStart).padStart(2,'0')}:00 – ${String(nEnd).padStart(2,'0')}:00` : "Disabled";
+  });
+  const calmOn = settings.eveningCalmEnabled !== false;
+  const calmStart = Number(settings.eveningCalmStartHour ?? 16);
+  const calmEnd = Number(settings.eveningCalmEndHour ?? nStart ?? 21);
+  document.querySelectorAll('.lbl-evening-calm-summary').forEach(e => {
+    e.innerText = calmOn
+      ? `${String(calmStart).padStart(2,'0')}:00 – ${String(calmEnd).padStart(2,'0')}:00${isCurrentlyInEveningCalmWindow() ? ' (Active now)' : ''}`
+      : 'Off';
+    e.style.color = calmOn ? '#fbbf24' : '#94a3b8';
+  });
+  const restOn = settings.restlessnessAlertsEnabled !== false;
+  const restWhen = settings.restlessnessEveningOnly !== false ? 'Evening' : 'Anytime';
+  const restThr = Number(settings.restlessnessThreshold ?? 3);
+  const restWin = Number(settings.restlessnessWindowMin ?? 15);
+  document.querySelectorAll('.lbl-restlessness-summary').forEach(e => {
+    e.innerText = restOn ? `ON • ${restWhen} • ${restThr}×/${restWin}m` : 'Off';
+    e.style.color = restOn ? '#4ade80' : '#94a3b8';
+  });
+  const patModeMap = { auto: 'Auto-Unlock', '1_only': '1 Suit Only', all: 'All Unlocked' };
+  const patModeTxt = patModeMap[settings.patienceUnlockMode || 'auto'] || 'Auto-Unlock';
+  const patDealTxt = settings.patienceRelaxedDeal !== false ? 'Easy Deal' : 'Classic Deal';
+  const patHintTxt = settings.patienceAutoHint !== false ? 'Auto-Hint ON' : 'Hint Manual';
+  document.querySelectorAll('.lbl-patience-summary').forEach(e => {
+    e.innerText = `${patModeTxt} • ${patDealTxt} • ${patHintTxt}`;
+    e.style.color = '#4ade80';
   });
 
   const mutedUntil = Number(settings.batteryVoiceMutedUntil) || 0;
