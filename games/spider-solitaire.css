@@ -376,12 +376,12 @@
   display: block;
 }
 
-/* Face-down classic MobilityWare Red Spider Card Back */
+/* Face-down high-contrast dark navy card backs (unmistakably distinct from white face-up cards) */
 .nana-spider-root .ss-card.face-down {
-  background: #ffffff;
-  border: 1.5px solid #9ca3af;
-  padding: clamp(2px, 0.35vw, 4px);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+  background: #1e293b;
+  border: 1.5px solid #0f172a;
+  padding: 2px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.55);
 }
 
 .nana-spider-root .ss-back-inner {
@@ -389,8 +389,8 @@
   height: 100%;
   border-radius: calc(var(--ss-card-radius) - 3px);
   background:
-    radial-gradient(circle at 50% 42%, #e02d2d 0%, #b91c1c 62%, #8c1212 100%);
-  border: 1.5px solid rgba(255, 224, 178, 0.48);
+    radial-gradient(circle at 50% 42%, #1d4ed8 0%, #1e3a8a 62%, #0f172a 100%);
+  border: 1.5px solid rgba(147, 197, 253, 0.42);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -403,7 +403,7 @@
   position: absolute;
   inset: 3px;
   border-radius: calc(var(--ss-card-radius) - 5px);
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  border: 1px solid rgba(191, 219, 254, 0.3);
   pointer-events: none;
 }
 
@@ -427,23 +427,52 @@
 }
 
 .nana-spider-root .ss-card.is-hint-src {
-  box-shadow: 0 0 0 4px #38bdf8, 0 0 22px rgba(56, 189, 248, 0.85) !important;
+  box-shadow: 0 0 0 5px #38bdf8, 0 0 26px rgba(56, 189, 248, 0.95) !important;
   animation: ssPulseHintSrc 0.85s ease-in-out infinite alternate;
 }
 
 .nana-spider-root .ss-card.is-hint-dest {
-  box-shadow: 0 0 0 4px var(--ss-gold), 0 0 22px rgba(250, 204, 21, 0.9) !important;
-  animation: ssPulseHintDest 0.85s ease-in-out infinite alternate;
+  border-color: #22c55e !important;
+  box-shadow: 0 0 0 6px #4ade80, 0 0 30px rgba(74, 222, 128, 0.95) !important;
+  animation: ssPulseHintDest 0.75s ease-in-out infinite alternate;
 }
 
 @keyframes ssPulseHintSrc {
   from { transform: translateY(0); }
-  to   { transform: translateY(-4px); }
+  to   { transform: translateY(-5px); }
 }
 
 @keyframes ssPulseHintDest {
-  from { filter: brightness(1); }
-  to   { filter: brightness(1.08); }
+  from { filter: brightness(1); box-shadow: 0 0 0 5px #22c55e, 0 0 20px rgba(74, 222, 128, 0.85); }
+  to   { filter: brightness(1.08); box-shadow: 0 0 0 8px #86efac, 0 0 34px rgba(74, 222, 128, 1); }
+}
+
+.nana-spider-root .ss-hint-arrow-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 44;
+  overflow: visible;
+}
+
+.nana-spider-root .ss-drag-count-badge {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #facc15;
+  color: #000000;
+  border: 2.5px solid #ffffff;
+  font-size: 1rem;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+  z-index: 20;
 }
 
 .nana-spider-root .ss-card.is-dragging-hidden {
@@ -748,11 +777,34 @@
 .nana-spider-root .ss-toast.is-actionable {
   pointer-events: auto;
   cursor: pointer;
-  background: rgba(15, 42, 22, 0.98);
-  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.35), 0 10px 28px rgba(0, 0, 0, 0.7);
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px 10px 22px;
+  background: rgba(10, 32, 18, 0.98);
+  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.4), 0 10px 28px rgba(0, 0, 0, 0.75);
 }
-.nana-spider-root .ss-toast.is-actionable:active {
-  transform: translateX(-50%) scale(0.96);
+.nana-spider-root .ss-toast-move-btn {
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 2.5px solid #ffffff;
+  background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
+  color: #ffffff;
+  font-size: clamp(1.05rem, 1.8vw, 1.35rem);
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+.nana-spider-root .ss-toast-move-btn:active {
+  transform: scale(0.95);
+}
+.nana-spider-root .ss-toast-move-btn.is-nudge-pulse {
+  animation: ssNudgeBtn 0.85s ease-in-out infinite alternate;
+}
+@keyframes ssNudgeBtn {
+  from { transform: scale(1); box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.6); }
+  to   { transform: scale(1.07); box-shadow: 0 0 0 10px rgba(74, 222, 128, 0.15); }
 }
 
 /* --- MODALS (NEW GAME / SETTINGS & VICTORY — EXTRA LARGE PRINT) --- */

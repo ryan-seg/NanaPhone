@@ -8,8 +8,8 @@
    ========================================================================== */
 
 const STORAGE_KEY = 'nana_spider_solitaire_v1';
-const HOLD_DRAG_MS = 220;
-const MOVE_DRAG_PX = 10;
+const HOLD_DRAG_MS = 340;
+const MOVE_DRAG_PX = 28;
 const MAX_UNDO_STEPS = 250;
 
 const SUIT_META = {
@@ -816,6 +816,43 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   }
 
   let toastAction = null;
+  let hintNudgeTimer = null;
+  const hintArrowSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  hintArrowSvg.setAttribute('class', 'ss-hint-arrow-layer');
+  hintArrowSvg.setAttribute('aria-hidden', 'true');
+  root.appendChild(hintArrowSvg);
+
+  function clearHintArrow() {
+    hintArrowSvg.innerHTML = '';
+  }
+
+  function drawHintArrow(srcEl, dstEl) {
+    clearHintArrow();
+    if (!srcEl || !dstEl) return;
+    const sr = srcEl.getBoundingClientRect();
+    const dr = dstEl.getBoundingClientRect();
+    if (!sr.width || !dr.width) return;
+    const x1 = sr.left + sr.width / 2;
+    const y1 = sr.top + Math.min(28, sr.height * 0.25);
+    const x2 = dr.left + dr.width / 2;
+    const y2 = dr.top + Math.min(28, dr.height * 0.25);
+    const midX = (x1 + x2) / 2;
+    const arcLift = Math.min(95, Math.max(40, Math.abs(x2 - x1) * 0.18));
+    const ctrlY = Math.max(18, Math.min(y1, y2) - arcLift);
+    hintArrowSvg.innerHTML = `
+      <defs>
+        <marker id="ss-hint-arrowhead" markerWidth="10" markerHeight="10" refX="7" refY="5" orient="auto">
+          <path d="M0,1 L9,5 L0,9 Z" fill="#4ade80" stroke="#052e16" stroke-width="0.8"/>
+        </marker>
+      </defs>
+      <path d="M ${x1} ${y1} Q ${midX} ${ctrlY} ${x2} ${y2}"
+            fill="none" stroke="#052e16" stroke-width="9" stroke-linecap="round" opacity="0.65"/>
+      <path d="M ${x1} ${y1} Q ${midX} ${ctrlY} ${x2} ${y2}"
+            fill="none" stroke="#4ade80" stroke-width="5" stroke-dasharray="12 8" stroke-linecap="round"
+            marker-end="url(#ss-hint-arrowhead)"/>
+    `;
+  }
+
   toastEl.addEventListener('click', () => {
     if (typeof toastAction === 'function') {
       const fn = toastAction;
@@ -825,12 +862,22 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     }
   });
 
-  function showToast(msg, durationMs = 2400, onTap = null) {
+  function showToast(msg, durationMs = 2400, onTap = null, actionBtnLabel = null) {
     clearTimeout(toastTimer);
+    clearTimeout(hintNudgeTimer);
+    hintNudgeTimer = null;
     hintToastPersistent = durationMs <= 0;
     toastAction = typeof onTap === 'function' ? onTap : null;
     toastEl.classList.toggle('is-actionable', !!toastAction);
-    toastEl.textContent = msg;
+    if (toastAction && actionBtnLabel) {
+      toastEl.innerHTML = `<span>${msg}</span><button type="button" class="ss-toast-move-btn">${actionBtnLabel}</button>`;
+      const btn = toastEl.querySelector('.ss-toast-move-btn');
+      hintNudgeTimer = setTimeout(() => {
+        if (btn && toastEl.classList.contains('show')) btn.classList.add('is-nudge-pulse');
+      }, 15000);
+    } else {
+      toastEl.textContent = msg;
+    }
     toastEl.classList.add('show');
     if (durationMs > 0) {
       toastTimer = setTimeout(() => {
@@ -842,9 +889,12 @@ export function createSpiderSolitaire(mountEl, options = {}) {
 
   function clearHint() {
     clearTimeout(hintClearTimer);
+    clearTimeout(hintNudgeTimer);
     hintClearTimer = null;
+    hintNudgeTimer = null;
     activeHint = null;
     toastAction = null;
+    clearHintArrow();
     toastEl.classList.remove('is-actionable');
     if (hintToastPersistent) {
       hintToastPersistent = false;
@@ -955,104 +1005,43 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     return el;
   }
 
-  // --- DYNAMIC PER-COLUMN VERTICAL COMPRESSION (KEEPS JUMBO RANKS READABLE) ---
-  function computeColumnOffsets(cards, cardWidth, availHeight, forceExpanded = false) {
+  // --- DYNAMIC PER-COLUMN VERTICAL SPACING (EVERY CARD STAYS VISIBLE, NEVER CLIPS) ---
+  function computeColumnOffsets(cards, cardWidth, availHeight) {
     if (!cards.length) return { tops: [], upStep: 44, hasCollapsedRun: false };
     const cardHeight = cardWidth * 1.20;
     let downStep = Math.max(4, Math.min(9, Math.round(cardHeight * 0.065)));
     let upStep   = Math.max(28, Math.min(46, Math.round(cardHeight * 0.34)));
 
+    const numDown = cards.slice(0, -1).filter(c => !c.faceUp).length;
+    const numUp = cards.length - 1 - numDown;
     const maxStackH = Math.max(cardHeight + 12, availHeight - 6);
+    const calcH = (ds, us) => numDown * ds + numUp * us + cardHeight;
 
-    // Identify middle cards of unbroken same-suit descending runs (length >= 4)
-    const isMidSameSuitRun = new Array(cards.length).fill(false);
-    let runStart = 0;
-    while (runStart < cards.length) {
-      if (!cards[runStart].faceUp) {
-        runStart++;
-        continue;
-      }
-      let runEnd = runStart;
-      while (
-        runEnd + 1 < cards.length &&
-        cards[runEnd + 1].faceUp &&
-        cards[runEnd + 1].suit === cards[runEnd].suit &&
-        cards[runEnd + 1].rank === cards[runEnd].rank - 1
-      ) {
-        runEnd++;
-      }
-      if (runEnd - runStart + 1 >= 4) {
-        for (let k = runStart + 1; k < runEnd; k++) {
-          isMidSameSuitRun[k] = true;
-        }
-      }
-      runStart = runEnd + 1;
-    }
-
-    const calcTotalHeight = (ds, us, midStep) => {
-      let h = cardHeight;
-      for (let i = 0; i < cards.length - 1; i++) {
-        if (!cards[i].faceUp) h += ds;
-        else if (midStep !== null && isMidSameSuitRun[i]) h += midStep;
-        else h += us;
-      }
-      return h;
-    };
-
-    let midStep = null;
-    if (forceExpanded) {
-      // Temporarily fan all middle cards open so every rank/suit in the stack can be chosen
-      const numDown = cards.slice(0, -1).filter(c => !c.faceUp).length;
-      const numUp = cards.length - 1 - numDown;
-      if (numDown > 0) downStep = 3;
-      if (numUp > 0) {
-        const targetUp = Math.floor((maxStackH - cardHeight - numDown * downStep) / numUp);
-        upStep = Math.max(22, Math.min(upStep, targetUp));
-      }
-    } else if (calcTotalHeight(downStep, upStep, null) > maxStackH) {
-      // 1. Compress face-down cards first
-      const numDown = cards.slice(0, -1).filter(c => !c.faceUp).length;
-      const numUp = cards.length - 1 - numDown;
+    if (calcH(downStep, upStep) > maxStackH) {
+      // 1. Compress face-down strips first so face-up cards keep maximum readability
       if (numDown > 0) {
-        const targetForDown = maxStackH - cardHeight - numUp * upStep;
-        downStep = Math.max(3, Math.floor(targetForDown / numDown));
+        downStep = Math.max(3, Math.floor((maxStackH - cardHeight - numUp * upStep) / numDown));
       }
-      // 2. Collapse middle cards of long unbroken same-suit runs so top & bottom stay jumbo-sized
-      if (calcTotalHeight(downStep, upStep, null) > maxStackH && isMidSameSuitRun.some(Boolean)) {
-        midStep = 7;
+      // 2. Proportionally tighten face-up spacing so every single card remains visible
+      if (calcH(downStep, upStep) > maxStackH && numUp > 0) {
+        upStep = Math.max(18, Math.floor((maxStackH - cardHeight - numDown * downStep) / numUp));
       }
-      // 3. Only if still too tall, gently compress remaining face-up gaps
-      if (calcTotalHeight(downStep, upStep, midStep) > maxStackH && numUp > 0) {
-        let fixedH = cardHeight;
-        let flexUp = 0;
-        for (let i = 0; i < cards.length - 1; i++) {
-          if (!cards[i].faceUp) fixedH += downStep;
-          else if (midStep !== null && isMidSameSuitRun[i]) fixedH += midStep;
-          else flexUp++;
-        }
-        if (flexUp > 0) {
-          upStep = Math.max(22, Math.floor((maxStackH - fixedH) / flexUp));
-        }
-      }
-      // 4. Extreme fallback if a column has 15+ ungrouped cards
-      if (calcTotalHeight(downStep, upStep, midStep) > maxStackH && cards.length > 1) {
-        const curGapSum = calcTotalHeight(downStep, upStep, midStep) - cardHeight;
-        const ratio = Math.max(12, maxStackH - cardHeight) / Math.max(1, curGapSum);
+      // 3. Extreme column fallback (e.g. 16+ cards in one column)
+      if (calcH(downStep, upStep) > maxStackH && cards.length > 1) {
+        const curGapSum = Math.max(1, numDown * downStep + numUp * upStep);
+        const ratio = Math.max(12, maxStackH - cardHeight) / curGapSum;
         downStep = Math.max(2, downStep * ratio);
-        upStep = Math.max(16, upStep * ratio);
-        if (midStep !== null) midStep = Math.max(5, midStep * ratio);
+        upStep = Math.max(14, upStep * ratio);
       }
     }
 
     const tops = [0];
     let y = 0;
     for (let i = 0; i < cards.length - 1; i++) {
-      if (!cards[i].faceUp) y += downStep;
-      else if (midStep !== null && isMidSameSuitRun[i]) y += midStep;
-      else y += upStep;
+      y += cards[i].faceUp ? upStep : downStep;
       tops.push(Math.round(y));
     }
-    return { tops, upStep: Math.floor(upStep), hasCollapsedRun: midStep !== null };
+    return { tops, upStep: Math.floor(upStep), hasCollapsedRun: false };
   }
 
   function collapseExpandedColumn(relayout = true) {
@@ -1510,17 +1499,27 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     stackWrap.className = 'ss-drag-stack';
     stackWrap.style.width = `${firstRect.width}px`;
 
+    // Compact multi-card drags (up to 3 visible cards + "+N" badge) so long stacks never clip off-screen
+    const maxVisibleDrag = 3;
+    const compactStep = 14;
     cards.forEach((card, i) => {
-      const clone = buildCardElement(card, srcCol, cardIdx + i, true);
-      const r = sourceEls[i].getBoundingClientRect();
-      clone.style.position = 'absolute';
-      clone.style.left = '0';
-      clone.style.top = `${r.top - firstRect.top}px`;
-      clone.style.width = `${firstRect.width}px`;
-      clone.style.zIndex = String(i + 1);
-      stackWrap.appendChild(clone);
+      if (i < maxVisibleDrag) {
+        const clone = buildCardElement(card, srcCol, cardIdx + i, true);
+        clone.style.position = 'absolute';
+        clone.style.left = '0';
+        clone.style.top = `${i * compactStep}px`;
+        clone.style.width = `${firstRect.width}px`;
+        clone.style.zIndex = String(i + 1);
+        stackWrap.appendChild(clone);
+      }
       sourceEls[i].classList.add('is-dragging-hidden');
     });
+    if (cards.length > 1) {
+      const badge = document.createElement('div');
+      badge.className = 'ss-drag-count-badge';
+      badge.textContent = `+${cards.length - 1}`;
+      stackWrap.appendChild(badge);
+    }
 
     dragLayer.innerHTML = '';
     dragLayer.appendChild(stackWrap);
@@ -1590,7 +1589,12 @@ export function createSpiderSolitaire(mountEl, options = {}) {
 
     if (!g.isDragging) {
       if (g.openedStackOnDown) {
-        // Stay fanned open briefly so the user can choose a card from the stack to tap or drag
+        return;
+      }
+      // Forgiving hint tap zone: tapping ANY card in the glowing hinted stack executes the hinted move
+      if (activeHint && g.srcCol === activeHint.srcCol && g.cardIdx >= activeHint.cardIdx) {
+        const h = activeHint;
+        commitMove(h.srcCol, h.cardIdx, h.dstCol, true);
         return;
       }
       // Quick touch/click -> automatically move to best valid option!
@@ -1815,7 +1819,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
           return;
         }
         stockBtn.classList.add('is-hint-deal');
-        showToast('💡 Tap "Deal Cards" — or tap here to deal', 0, () => handleDealClick());
+        showToast('💡 No moves on board', 0, () => handleDealClick(), '🃏 Deal Cards');
       } else {
         showToast('No moves left — tap Undo or New Game', 0);
       }
@@ -1839,28 +1843,31 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       }
     }
 
-    // If the hinted card is inside a collapsed stack, fan that column open immediately so it's clearly visible
-    if (colCollapsedFlags[best.srcCol]) {
-      expandColumnTemporarily(best.srcCol, true);
-    }
-
     activeHint = best;
+    const leadEl = colEls[best.srcCol].querySelector(`[data-card-id="${lead.id}"]`);
     srcCards.forEach(c => {
       colEls[best.srcCol].querySelector(`[data-card-id="${c.id}"]`)?.classList.add('is-hint-src');
     });
 
     const dstCards = gameState.tableau[best.dstCol];
+    let dstTargetEl = null;
+    let dstLabel = 'empty space';
     if (dstCards.length === 0) {
       colEls[best.dstCol].classList.add('is-hint-dest');
+      dstTargetEl = colEls[best.dstCol].querySelector('.ss-slot-outline') || colEls[best.dstCol];
     } else {
       const topDst = dstCards[dstCards.length - 1];
-      colEls[best.dstCol].querySelector(`[data-card-id="${topDst.id}"]`)?.classList.add('is-hint-dest');
+      dstLabel = `${RANK_LABELS[topDst.rank]}${SUIT_META[topDst.suit].symbol}`;
+      dstTargetEl = colEls[best.dstCol].querySelector(`[data-card-id="${topDst.id}"]`);
+      dstTargetEl?.classList.add('is-hint-dest');
     }
 
-    // Stays visible until the next move is made — tapping the glowing card OR this banner makes the move
-    showToast(`💡 Tap glowing ${leadLabel} — or tap here to move`, 0, () => {
+    requestAnimationFrame(() => drawHintArrow(leadEl, dstTargetEl));
+
+    // Stays visible until the next move is made — chunky button + tapping anywhere on glowing stack makes the move
+    showToast(`💡 Move ${leadLabel} → ${dstLabel}`, 0, () => {
       commitMove(best.srcCol, best.cardIdx, best.dstCol, true);
-    });
+    }, '✨ Move it for me');
   }
 
   // --- NEW GAME & OPTIONS MODAL ---
@@ -1938,6 +1945,10 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   undoBtn.addEventListener('click', handleUndo);
   hintBtn.addEventListener('click', () => {
     autoHintShownForCurrentMove = true;
+    if (activeHint && !isAnimating) {
+      const h = activeHint;
+      if (commitMove(h.srcCol, h.cardIdx, h.dstCol, true)) return;
+    }
     opts.onStatsEvent?.('hint', { suitsCount: gameState.suitsCount, completed: gameState.completed.length, moves: gameState.moves, dealsLeft: Math.floor(gameState.stock.length / 10) });
     handleHint();
   });
