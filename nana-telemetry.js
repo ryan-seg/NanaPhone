@@ -22,17 +22,7 @@ let batteryAlertTxInFlight = false;
 async function postSystemFamilyChatAlert(text) {
   const cleanText = String(text || '').trim();
   if (!cleanText) return;
-  const now = Date.now();
-  try {
-    await push(refs.bulletin, {
-      author: 'Tablet Status',
-      fromNana: true,
-      systemAlert: true,
-      text: cleanText,
-      timestamp: now,
-      readByNanaAt: now
-    });
-  } catch (_) {}
+  // Telegram group only — never clutter Nana's Family Chat feed with technical tablet status messages
   if (CONFIG?.googleScriptUrl && SERVICE_TOKEN) {
     try {
       await fetch(CONFIG.googleScriptUrl, {
@@ -49,6 +39,55 @@ async function postSystemFamilyChatAlert(text) {
   }
 }
 
+let prevTgAlertCharging = null;
+let prevTgAlertBatteryLevel = null;
+
+function evaluateExtraTelegramBatteryAlerts(level, charging) {
+  if (role !== 'nana' || NanaCore.isTelemetryPaused?.()) return;
+  if (!firebaseConnected || !state.settingsLoaded || !alertsLoaded || !prevPresenceReady) return;
+  if (settings.batteryChatAlertsEnabled === false) {
+    prevTgAlertCharging = charging;
+    prevTgAlertBatteryLevel = level;
+    return;
+  }
+
+  const prevCh = prevTgAlertCharging;
+  const prevLvl = prevTgAlertBatteryLevel;
+  prevTgAlertCharging = charging;
+  prevTgAlertBatteryLevel = level;
+
+  // Skip first observation on boot so restarting doesn't fire false transition alerts
+  if (prevCh === null || prevLvl === null) return;
+
+  const fireWithCooldown = (alertKey, cooldownMs, msgText) => {
+    let shouldPost = false;
+    runTransaction(refs.alerts, current => {
+      shouldPost = false;
+      const cur = (current && typeof current === 'object') ? { ...current } : {};
+      if (Date.now() - (Number(cur[alertKey]) || 0) < cooldownMs) return;
+      shouldPost = true;
+      return { ...cur, [alertKey]: Date.now() };
+    }).then(txRes => {
+      if (txRes.committed && shouldPost) {
+        return postSystemFamilyChatAlert(msgText);
+      }
+    }).catch(() => {});
+  };
+
+  if (prevCh === true && charging === false && settings.tgAlertUnplugged !== false) {
+    fireWithCooldown('lastUnpluggedAlertAt', 180000, `🔌⚠️ Nana's tablet was unplugged (Battery: ${level}%)`);
+  } else if (prevCh === false && charging === true && settings.tgAlertPluggedIn !== false) {
+    fireWithCooldown('lastPluggedInAlertAt', 180000, `🔌✅ Nana's tablet is plugged back in and charging (Battery: ${level}%)`);
+  }
+
+  const crossed50Down = prevLvl > 50 && level <= 50;
+  const crossed50Up = prevLvl < 50 && level >= 50;
+  if ((crossed50Down || crossed50Up) && settings.tgAlertBattery50 !== false) {
+    const chTxt = charging ? '🔌 Charging' : '⚠️ Unplugged';
+    fireWithCooldown('lastBatt50AlertAt', 900000, `🔋 Nana's tablet battery is at ${level}% (${chTxt})`);
+  }
+}
+
 function evaluateNanaBatteryChatAlerts() {
   if (role !== 'nana' || batteryAlertTxInFlight) return;
   if (NanaCore.isTelemetryPaused?.()) return;
@@ -61,6 +100,7 @@ function evaluateNanaBatteryChatAlerts() {
 
   const level = Math.round(cachedBatteryLevel);
   const charging = !!cachedIsCharging;
+  evaluateExtraTelegramBatteryAlerts(level, charging);
   const alerts = state.alertsSnap || {};
   const now = Date.now();
 

@@ -1109,7 +1109,7 @@ export function renderBulletinFeed(forceInitialScroll = false) {
   forceScrollBottomNextRender = false;
   container.innerHTML = "";
   const validEntries = Object.entries(state.bulletinSnap || {})
-    .filter(([, item]) => item && typeof item === 'object')
+    .filter(([, item]) => item && typeof item === 'object' && !(role === 'nana' && item.systemAlert))
     .slice(-40);
   lastRenderedReadAloud = !!settings.showReadAloud;
 
