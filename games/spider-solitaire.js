@@ -840,16 +840,24 @@ export function createSpiderSolitaire(mountEl, options = {}) {
 
   function saveToStorage() {
     if (!opts.persist || !gameState) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        gameState,
-        undoStack: undoStack.slice(-30),
-        relaxedDeal,
-        autoHintEnabled,
-        winsBySuits,
-        soundEnabled: audio.isEnabled()
-      }));
-    } catch (_) {}
+    const basePayload = {
+      gameState,
+      relaxedDeal,
+      autoHintEnabled,
+      winsBySuits,
+      soundEnabled: audio.isEnabled()
+    };
+    for (const limit of [15, 5, 0]) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          ...basePayload,
+          undoStack: limit > 0 ? undoStack.slice(-limit) : []
+        }));
+        return;
+      } catch (_) {
+        // Retry with fewer undo snapshots if localStorage quota is tight
+      }
+    }
   }
 
   function loadFromStorage() {
@@ -875,7 +883,9 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       }
       if (typeof parsed.soundEnabled === 'boolean') audio.setEnabled(parsed.soundEnabled);
       pendingNewSuits = gameState.suitsCount || opts.defaultSuits;
-      undoStack = Array.isArray(parsed.undoStack) ? parsed.undoStack.slice(-30) : [];
+      undoStack = Array.isArray(parsed.undoStack)
+        ? parsed.undoStack.filter(s => s && Array.isArray(s.tableau) && s.tableau.length === 10 && (!gameState.startedAt || !s.startedAt || s.startedAt === gameState.startedAt)).slice(-15)
+        : [];
       return true;
     } catch (_) {
       return false;
@@ -1711,17 +1721,24 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     }
   }
 
-  // --- UNDO ---
+  // --- UNDO (SINGLE-STEP GUARDED) ---
+  let lastUndoAtMs = 0;
   function handleUndo() {
     if (isAnimating || !undoStack.length) return;
+    const now = Date.now();
+    if (now - lastUndoAtMs < 450) return;
+    lastUndoAtMs = now;
     collapseExpandedColumn(false);
     resetAutoHintClockOnly(false);
     clearHint();
     notifyActivity();
-    gameState = undoStack.pop();
+    const prev = undoStack.pop();
+    if (!prev || !Array.isArray(prev.tableau) || prev.tableau.length !== 10) return;
+    gameState = cloneGameState(prev);
     audio.playCardSlide();
     renderBoard();
     saveToStorage();
+    showToast('↩️ Undid last move', 1600);
   }
 
   // --- HINT ---
