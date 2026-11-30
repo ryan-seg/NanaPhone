@@ -280,6 +280,11 @@ export const settings = {
   photoScreensaverEnabled: true, photoScreensaverDelaySec: 120, photoScreensaverIntervalSec: 30,
   photoScreensaverBrightness: 65, photoScreensaverShowCaption: true, photoScreensaverShowAlbumName: true,
   photoScreensaverMaxPhotos: 20, photoScreensaverSource: 'both', photoScreensaverOrder: 'recent_plus_shuffle',
+  eveningCalmEnabled: true, eveningCalmStartHour: 16, eveningCalmEndHour: 21,
+  eveningCalmWarmTint: true, eveningCalmAlbumsBias: true,
+  restlessnessAlertsEnabled: true, restlessnessEveningOnly: true,
+  restlessnessThreshold: 3, restlessnessWindowMin: 15, restlessnessCooldownMin: 45,
+  patienceRelaxedDeal: true, patienceAutoHint: true, patienceUnlockMode: 'auto',
   telemetryPauseUntilMs: 0
 };
 
@@ -357,7 +362,8 @@ export const hooks = {
   updateScreensaverBrightness: null,
   openPatienceScreen: null,
   cancelPatienceInteraction: null,
-  onPatienceGameStarted: null
+  onPatienceGameStarted: null,
+  reportNanaRestlessnessEvent: null
 };
 
 export const isLowPowerMode = () => {
