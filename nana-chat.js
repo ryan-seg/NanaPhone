@@ -1078,6 +1078,7 @@ window.sendNanaChatMessage = async (rawText) => {
     savedChatScrollTop = null;
     forceScrollBottomNextRender = true;
     await push(refs.bulletin, { author, fromNana: role === 'nana', text, timestamp: now, ...(role === 'nana' ? { readByNanaAt: now } : {}) });
+    if (role === 'nana') hooks.reportNanaRestlessnessEvent?.('chat');
     const res = await fetch(CONFIG.googleScriptUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -2170,6 +2171,7 @@ window.startNanaVoiceRecording = async () => {
         timestamp: now,
         readByNanaAt: now
       });
+      hooks.reportNanaRestlessnessEvent?.('chat');
 
       if ($('tg-send-status')) {
         $('tg-send-status').innerText = '✅ Voice message sent!';
@@ -2316,13 +2318,17 @@ window.startNanaVoiceRecording = async () => {
 
         if (hasSpoken && autoSilenceMs > 0) {
           const silentForMs = Math.max(0, now - recLastSpeechAtMs);
-          const remSilenceMs = Math.max(0, autoSilenceMs - silentForMs);
+          const calmNoticeThresholdMs = Math.max(2800, Math.round(autoSilenceMs * 0.65));
           if (autoStatusEl) {
-            if (silentForMs >= 1200) {
-              autoStatusEl.innerText = `⏳ Sending automatically in ${Math.ceil(remSilenceMs / 1000)}s...`;
-              autoStatusEl.style.color = '#fef08a';
-            } else {
-              autoStatusEl.innerText = `🗣️ Listening... (sends ${autoSilenceSec}s after you stop)`;
+            if (silentForMs >= calmNoticeThresholdMs) {
+              if (autoStatusEl.dataset.phase !== 'sending') {
+                autoStatusEl.dataset.phase = 'sending';
+                autoStatusEl.innerText = '⏳ Sending soon...';
+                autoStatusEl.style.color = '#fef08a';
+              }
+            } else if (autoStatusEl.dataset.phase !== 'listening') {
+              autoStatusEl.dataset.phase = 'listening';
+              autoStatusEl.innerText = '🗣️ Listening — speak naturally';
               autoStatusEl.style.color = '#bbf7d0';
             }
           }
@@ -2350,21 +2356,20 @@ window.startNanaVoiceRecording = async () => {
       remMs = Math.max(0, recDeadlineMs - now);
     }
 
-    const elapsedSec = Math.floor((now - recStartedAtMs) / 1000);
     const remSec = Math.ceil(remMs / 1000);
     const totalMs = Math.max(1000, recDeadlineMs - recStartedAtMs);
     const cdEl = $('nana-rec-countdown');
     const progEl = $('nana-rec-progress');
 
     if (autoExtendEnabled && hardRemMs > 15000 && !continuousTvNoise) {
-      if (cdEl) cdEl.innerText = hasSpoken ? `🎙️ Listening... (${elapsedSec}s)` : `🎙️ Ready (${elapsedSec}s)`;
+      if (cdEl) cdEl.innerText = '🎙️ Recording...';
       if (progEl) {
         const usedPct = Math.min(100, ((now - recStartedAtMs) / Math.max(1000, recHardDeadlineMs - recStartedAtMs)) * 100);
         progEl.style.width = `${Math.max(8, 100 - usedPct)}%`;
         progEl.style.background = '#22c55e';
       }
     } else {
-      if (cdEl) cdEl.innerText = remSec <= 10 ? `⏳ Finishing soon (${remSec}s)` : `${remSec}s left`;
+      if (cdEl) cdEl.innerText = remSec <= 10 ? `⏳ Finishing soon (${remSec}s)` : '🎙️ Recording...';
       if (progEl) {
         progEl.style.width = `${Math.max(0, Math.min(100, (remMs / totalMs) * 100))}%`;
         progEl.style.background = remSec <= 10 ? '#f59e0b' : '#22c55e';
@@ -3043,10 +3048,12 @@ function shufflePhotoArray(arr) {
 }
 
 function getScreensaverModeSignature() {
+  const calmAlbumBias = !!(NanaCore.isCurrentlyInEveningCalmWindow?.() && settings.eveningCalmAlbumsBias !== false);
   return [
     settings.photoScreensaverSource || 'both',
     settings.photoScreensaverOrder || 'recent_plus_shuffle',
-    Number(settings.photoScreensaverMaxPhotos ?? 20) || 20
+    Number(settings.photoScreensaverMaxPhotos ?? 20) || 20,
+    calmAlbumBias ? 'calm_albums' : 'normal'
   ].join('|');
 }
 
@@ -3054,6 +3061,7 @@ function buildScreensaverPlaylist() {
   const srcMode = settings.photoScreensaverSource || 'both';
   const orderMode = settings.photoScreensaverOrder || 'recent_plus_shuffle';
   const maxChat = Math.max(5, Math.min(50, Number(settings.photoScreensaverMaxPhotos ?? 20) || 20));
+  const calmAlbumBias = !!(NanaCore.isCurrentlyInEveningCalmWindow?.() && settings.eveningCalmAlbumsBias !== false);
 
   const chatPhotos = srcMode === 'albums_only'
     ? []
@@ -3063,6 +3071,24 @@ function buildScreensaverPlaylist() {
     : getAllActiveGoogleAlbumPhotos();
 
   if (!chatPhotos.length && !albumPhotos.length) return [];
+
+  // Evening Calm Mode: heavily favor familiar Google Photos memory albums (4 album photos per 1 chat photo)
+  if (calmAlbumBias && albumPhotos.length > 0 && srcMode !== 'chat_only') {
+    const shuffledAlbums = shufflePhotoArray(albumPhotos);
+    if (!chatPhotos.length) return shuffledAlbums;
+    const mixed = [];
+    let aIdx = 0;
+    let cIdx = 0;
+    while (aIdx < shuffledAlbums.length || cIdx < chatPhotos.length) {
+      for (let k = 0; k < 4 && aIdx < shuffledAlbums.length; k++) {
+        mixed.push(shuffledAlbums[aIdx++]);
+      }
+      if (cIdx < chatPhotos.length) {
+        mixed.push(chatPhotos[cIdx++]);
+      }
+    }
+    return mixed;
+  }
 
   if (orderMode === 'newest_first') {
     return [...chatPhotos, ...albumPhotos];
