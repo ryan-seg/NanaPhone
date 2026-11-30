@@ -363,6 +363,7 @@ export const hooks = {
   openPatienceScreen: null,
   cancelPatienceInteraction: null,
   onPatienceGameStarted: null,
+  onPatienceStatsEvent: null,
   reportNanaRestlessnessEvent: null
 };
 
