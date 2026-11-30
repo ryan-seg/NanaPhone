@@ -596,6 +596,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     onExit: typeof options.onExit === 'function' ? options.onExit : null,
     onActivity: typeof options.onActivity === 'function' ? options.onActivity : null,
     onGameStarted: typeof options.onGameStarted === 'function' ? options.onGameStarted : null,
+    onStatsEvent: typeof options.onStatsEvent === 'function' ? options.onStatsEvent : null,
     onWin: typeof options.onWin === 'function' ? options.onWin : null
   };
 
@@ -1107,6 +1108,10 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       colEl.classList.remove('is-drop-target', 'is-hint-dest');
 
       const cards = gameState.tableau[colIdx];
+      // Defensive invariant: the exposed top card of any non-empty column must always be face-up
+      if (cards.length > 0 && !cards[cards.length - 1].faceUp) {
+        cards[cards.length - 1].faceUp = true;
+      }
       cards.forEach((card, cardIdx) => {
         const movable = card.faceUp && isMovableStack(gameState.tableau, colIdx, cardIdx);
         const cardEl = buildCardElement(card, colIdx, cardIdx, movable);
@@ -1311,6 +1316,13 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       opts.onGameStarted?.({ suitsCount: gameState.suitsCount });
     }
     saveToStorage();
+    const snapMeta = () => ({
+      suitsCount: gameState.suitsCount,
+      completed: gameState.completed.length,
+      moves: gameState.moves,
+      dealsLeft: Math.floor(gameState.stock.length / 10)
+    });
+    opts.onStatsEvent?.('move', snapMeta());
 
     if (willAnimate) {
       isAnimating = true;
@@ -1322,6 +1334,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
         if (completedRuns.length) {
           saveToStorage();
           renderBoard();
+          opts.onStatsEvent?.('suit_completed', { ...snapMeta(), count: completedRuns.length });
           animateCompletedSuitFlight(completedRuns);
           checkVictoryAndCelebrate();
         }
@@ -1329,6 +1342,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     } else {
       renderBoard();
       if (res.completedRuns.length) {
+        opts.onStatsEvent?.('suit_completed', { ...snapMeta(), count: res.completedRuns.length });
         animateCompletedSuitFlight(res.completedRuns);
         checkVictoryAndCelebrate();
       }
@@ -1458,12 +1472,16 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     updateDropTargetHighlight(dstCol);
   }
 
-  function cleanupGesture() {
+  function cleanupGesture(clearVisuals = false) {
     if (!gesture) return;
     clearTimeout(gesture.holdTimer);
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerup', onPointerUp);
     window.removeEventListener('pointercancel', onPointerCancel);
+    if (clearVisuals) {
+      dragLayer.innerHTML = '';
+      gesture.sourceEls?.forEach(el => el.classList.remove('is-dragging-hidden'));
+    }
     updateDropTargetHighlight(-1);
     gesture = null;
   }
@@ -1486,7 +1504,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   function onPointerUp(e) {
     if (!gesture || e.pointerId !== gesture.pointerId) return;
     const g = gesture;
-    cleanupGesture();
+    cleanupGesture(false);
 
     if (!g.isDragging) {
       if (g.openedStackOnDown) {
@@ -1501,10 +1519,12 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     // Drag release
     if (g.hoverDstCol >= 0) {
       dragLayer.innerHTML = '';
+      g.sourceEls?.forEach(el => el.classList.remove('is-dragging-hidden'));
       commitMove(g.srcCol, g.cardIdx, g.hoverDstCol, false);
     } else if (g.dragStackEl && g.firstRect) {
       // Smoothly glide back home, then collapse expanded stack
       failedAttemptsSinceMove++;
+      opts.onStatsEvent?.('stuck_tap', { suitsCount: gameState.suitsCount, completed: gameState.completed.length, moves: gameState.moves, dealsLeft: Math.floor(gameState.stock.length / 10) });
       isAnimating = true;
       audio.playSoftThud();
       const wrap = g.dragStackEl;
@@ -1527,15 +1547,14 @@ export function createSpiderSolitaire(mountEl, options = {}) {
 
   function onPointerCancel(e) {
     if (!gesture || e.pointerId !== gesture.pointerId) return;
-    const g = gesture;
-    cleanupGesture();
-    dragLayer.innerHTML = '';
-    g.sourceEls?.forEach(el => el.classList.remove('is-dragging-hidden'));
+    cleanupGesture(true);
     collapseExpandedColumn(true);
   }
 
   boardEl.addEventListener('pointerdown', (e) => {
     if (isAnimating || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    // Ignore secondary palm/multi-touch contacts while a card drag is already in progress
+    if (gesture?.isDragging && e.pointerId !== gesture.pointerId) return;
     const cardEl = e.target.closest('.ss-card.face-up');
     if (!cardEl) {
       collapseExpandedColumn(true);
@@ -1559,6 +1578,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     if (!isMovableStack(gameState.tableau, srcCol, cardIdx)) {
       if (!openedStackOnDown) {
         failedAttemptsSinceMove++;
+        opts.onStatsEvent?.('stuck_tap', { suitsCount: gameState.suitsCount, completed: gameState.completed.length, moves: gameState.moves, dealsLeft: Math.floor(gameState.stock.length / 10) });
         audio.playSoftThud();
         shakeCardEl(srcCol, cardIdx);
       }
@@ -1566,7 +1586,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     }
 
     e.preventDefault();
-    cleanupGesture();
+    cleanupGesture(true);
     gesture = {
       pointerId: e.pointerId,
       pointerType: e.pointerType || 'touch',
@@ -1798,6 +1818,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   undoBtn.addEventListener('click', handleUndo);
   hintBtn.addEventListener('click', () => {
     autoHintShownForCurrentMove = true;
+    opts.onStatsEvent?.('hint', { suitsCount: gameState.suitsCount, completed: gameState.completed.length, moves: gameState.moves, dealsLeft: Math.floor(gameState.stock.length / 10) });
     handleHint();
   });
   autoBtn?.addEventListener('click', runAutoFinish);
@@ -1840,6 +1861,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     const thresholdSec = computeAdaptiveHintDelaySec(recentMoveDurationsSec, failedAttemptsSinceMove);
     if (activePlaySinceMoveSec >= thresholdSec) {
       autoHintShownForCurrentMove = true;
+      opts.onStatsEvent?.('auto_hint', { suitsCount: gameState.suitsCount, completed: gameState.completed.length, moves: gameState.moves, dealsLeft: Math.floor(gameState.stock.length / 10) });
       handleHint();
     }
   }, 1000);
