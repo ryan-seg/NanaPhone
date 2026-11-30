@@ -385,9 +385,17 @@ const fmtDelay = (sec) => {
           <div class="settings-sub" style="margin-bottom:4px;">Difficulty Availability on Nana's Tablet:</div>
           <div class="opt-row" style="margin-bottom:6px;">${optBtns('patienceUnlockMode', [['auto','🏆 Auto-Unlock'],['1_only','♠ 1 Suit Only'],['all','🔓 All Unlocked']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">Dealing &amp; Hint Assistance:</div>
-          <div class="opt-row">
+          <div class="opt-row" style="margin-bottom:6px;">
             ${optBtns('patienceRelaxedDeal', [[true,'🃏 Easy Dealing ON'],[false,'🏛️ Classic Deal']])}
             ${optBtns('patienceAutoHint', [[true,'💡 Auto-Hint ON'],[false,'🚫 Auto-Hint Off']])}
+          </div>
+          <div class="settings-sub" style="margin-bottom:4px;">Hint Display Mode:</div>
+          <div class="opt-row" style="margin-bottom:6px;">
+            ${optBtns('patienceHintBehavior', [['stay','📌 Stay Until Next Move'],['auto_move','✨ Auto-Move After Repeats']])}
+          </div>
+          <div class="settings-sub" style="margin-bottom:4px;">Auto-Move After Same Hint Appears:</div>
+          <div class="opt-row">
+            ${optBtns('patienceHintAutoMoveCount', [[2,'2×'],[3,'3×'],[4,'4×']])}
           </div>
         </div>
       </div>
