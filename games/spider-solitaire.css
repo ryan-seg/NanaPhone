@@ -205,6 +205,12 @@
   transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
 }
 
+.nana-spider-root .ss-col.is-valid-drop .ss-slot-outline {
+  border-color: #4ade80;
+  background: rgba(74, 222, 128, 0.22);
+  box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.7), inset 0 0 14px rgba(74, 222, 128, 0.25);
+}
+
 .nana-spider-root .ss-col.is-drop-target .ss-slot-outline,
 .nana-spider-root .ss-col.is-hint-dest .ss-slot-outline {
   border-color: var(--ss-gold);
@@ -241,14 +247,46 @@
   cursor: grab;
 }
 
-/* Subtle muted shading in 2/4-suit games for face-up cards currently locked under an off-suit card */
+.nana-spider-root .ss-card.face-up.is-valid-drop {
+  border-color: #22c55e;
+  box-shadow:
+    0 0 0 4px rgba(74, 222, 128, 0.9),
+    0 0 18px rgba(74, 222, 128, 0.55);
+}
+
+/* Configurable inactive shading for face-up cards locked behind the active movable stack */
+.nana-spider-root {
+  --ss-locked-bg: #cbd5e1;
+  --ss-locked-border: #475569;
+  --ss-locked-opacity: 0.76;
+}
+.nana-spider-root.locked-light {
+  --ss-locked-bg: #e2e8f0;
+  --ss-locked-border: #64748b;
+  --ss-locked-opacity: 0.85;
+}
+.nana-spider-root.locked-medium {
+  --ss-locked-bg: #cbd5e1;
+  --ss-locked-border: #475569;
+  --ss-locked-opacity: 0.76;
+}
+.nana-spider-root.locked-dark {
+  --ss-locked-bg: #94a3b8;
+  --ss-locked-border: #334155;
+  --ss-locked-opacity: 0.68;
+}
+.nana-spider-root.locked-very_dark {
+  --ss-locked-bg: #64748b;
+  --ss-locked-border: #1e293b;
+  --ss-locked-opacity: 0.62;
+}
 .nana-spider-root .ss-card.face-up.locked {
-  background: #e2e8f0;
-  border-color: #64748b;
+  background: var(--ss-locked-bg);
+  border-color: var(--ss-locked-border);
 }
 .nana-spider-root .ss-card.face-up.locked .ss-card-head,
 .nana-spider-root .ss-card.face-up.locked .ss-card-body {
-  opacity: 0.82;
+  opacity: var(--ss-locked-opacity);
 }
 
 /* Top header strip: EXTRA-LARGE bold rank top-left + crisp suit pip top-right */

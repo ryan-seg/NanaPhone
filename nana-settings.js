@@ -400,8 +400,16 @@ const fmtDelay = (sec) => {
             ${optBtns('patienceHintBehavior', [['stay','📌 Stay Until Next Move'],['auto_move','✨ Auto-Move After Repeats']])}
           </div>
           <div class="settings-sub" style="margin-bottom:4px;">Auto-Move After Same Hint Appears:</div>
-          <div class="opt-row">
+          <div class="opt-row" style="margin-bottom:6px;">
             ${optBtns('patienceHintAutoMoveCount', [[2,'2×'],[3,'3×'],[4,'4×']])}
+          </div>
+          <div class="settings-sub" style="margin-bottom:4px;">Hold Card to Highlight Valid Destinations:</div>
+          <div class="opt-row" style="margin-bottom:6px;">
+            ${optBtns('patienceHighlightDrops', [[true,'✨ Highlight Targets ON'],[false,'🚫 Off']])}
+          </div>
+          <div class="settings-sub" style="margin-bottom:4px;">Inactive / Locked Card Darkness (Cards Behind Active Stack):</div>
+          <div class="opt-row">
+            ${optBtns('patienceLockedCardDarkness', [['light','Light'],['medium','Medium'],['dark','Dark'],['very_dark','Very Dark']])}
           </div>
         </div>
       </div>

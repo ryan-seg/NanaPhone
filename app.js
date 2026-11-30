@@ -303,6 +303,8 @@ window.openPatienceScreen = () => {
       unlockMode: settings.patienceUnlockMode || 'auto',
       hintBehavior: settings.patienceHintBehavior || 'stay',
       hintAutoMoveCount: Number(settings.patienceHintAutoMoveCount ?? 3) || 3,
+      highlightValidDrops: settings.patienceHighlightDrops !== false,
+      lockedCardDarkness: settings.patienceLockedCardDarkness || 'medium',
       soundEnabled: true,
       onActivity: () => {
         state.lastPatienceActivityMs = Date.now();
@@ -335,7 +337,9 @@ hooks.onSettingsChanged.push(() => {
     autoHintEnabled: settings.patienceAutoHint !== false,
     unlockMode: settings.patienceUnlockMode || 'auto',
     hintBehavior: settings.patienceHintBehavior || 'stay',
-    hintAutoMoveCount: Number(settings.patienceHintAutoMoveCount ?? 3) || 3
+    hintAutoMoveCount: Number(settings.patienceHintAutoMoveCount ?? 3) || 3,
+    highlightValidDrops: settings.patienceHighlightDrops !== false,
+    lockedCardDarkness: settings.patienceLockedCardDarkness || 'medium'
   });
 });
 
