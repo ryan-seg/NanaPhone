@@ -962,6 +962,25 @@ if (role === 'nana') readTabletBatteryStatus();
 
 const pendingHourlyTouches = {};
 
+function getNanaCurrentScreenState() {
+  const bulletinEl = $('bulletin-modal');
+  const isChatOpen = !!(bulletinEl && bulletinEl.style.display === 'flex' && getComputedStyle(bulletinEl).display !== 'none');
+  if (isChatOpen) {
+    return bulletinEl.classList.contains('kb-fullscreen') ? 'chat_typing' : 'chat';
+  }
+  const videoEl = $('nana-video-el');
+  const isPlayingVideo = !!(
+    $('video-screen')?.classList.contains('active') &&
+    videoEl && !videoEl.paused && !videoEl.ended
+  );
+  if ($('video-screen')?.classList.contains('active')) {
+    return isPlayingVideo ? 'video_playing' : 'video_paused';
+  }
+  if ($('radio-screen')?.classList.contains('active')) return 'radio';
+  if ($('patience-screen')?.classList.contains('active')) return 'patience';
+  return 'home';
+}
+
 export function recordTouchActivity(customActivity = null) {
   state.lastActivityOrCallMs = Date.now();
   if (role !== 'nana' || NanaCore.isTelemetryPaused?.()) return;
@@ -976,6 +995,7 @@ export function recordTouchActivity(customActivity = null) {
   const payload = {
     online: true,
     appState: 'foreground',
+    currentScreen: getNanaCurrentScreenState(),
     lastExitHint: 'active_in_app',
     lastTouched: now,
     lastActive: now,
@@ -1004,6 +1024,7 @@ function recordBackgroundHeartbeat(force = false) {
   const payload = {
     online: true,
     appState: isHidden ? 'backgrounded' : 'foreground',
+    currentScreen: getNanaCurrentScreenState(),
     lastPing: now,
     batteryLevel,
     isCharging,
@@ -1030,21 +1051,7 @@ export function broadcastNanaCurrentScreen() {
   positionUnpluggedBannerOverRadioAndVideo();
   requestAnimationFrame(positionUnpluggedBannerOverRadioAndVideo);
   if (!prevPresenceReady || NanaCore.isTelemetryPaused?.()) return;
-  const videoEl = $('nana-video-el');
-  let screenState = 'home';
-  const isPlayingVideo = !!(
-    $('video-screen')?.classList.contains('active') &&
-    videoEl && !videoEl.paused && !videoEl.ended
-  );
-  if ($('bulletin-modal')?.style.display === 'flex') {
-    screenState = $('bulletin-modal')?.classList.contains('kb-fullscreen') ? 'chat_typing' : 'chat';
-  } else if ($('video-screen')?.classList.contains('active')) {
-    screenState = isPlayingVideo ? 'video_playing' : 'video_paused';
-  } else if ($('radio-screen')?.classList.contains('active')) {
-    screenState = 'radio';
-  } else if ($('patience-screen')?.classList.contains('active')) {
-    screenState = 'patience';
-  }
+  const screenState = getNanaCurrentScreenState();
   const appState = document.visibilityState === 'hidden' ? 'backgrounded' : 'foreground';
   const sig = `${screenState}|${appState}`;
   if (sig === lastBroadcastScreenState) return;
@@ -1056,7 +1063,9 @@ export function broadcastNanaCurrentScreen() {
     appState
   };
   if (appState === 'foreground') payload.lastExitHint = 'active_in_app';
-  update(refs.presence, payload).catch(() => {});
+  update(refs.presence, payload).catch(() => {
+    if (lastBroadcastScreenState === sig) lastBroadcastScreenState = '';
+  });
 }
 hooks.broadcastScreen = broadcastNanaCurrentScreen;
 
