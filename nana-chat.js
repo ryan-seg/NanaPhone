@@ -3070,15 +3070,58 @@ window.togglePhotoScreensaverVisibility = async (msgKey) => {
   }
 };
 
+const cachedDeepBulletinPhotos = new Map();
+let lastDeepPhotoFetchMs = 0;
+let deepPhotoFetchInFlight = false;
+
+function isBulletinPhotoItem(item) {
+  if (!item || item.systemAlert) return false;
+  const direct = resolveChatPhotoUrl(item);
+  const fid = item.fileId || item.photoFileId || item.telegramFileId;
+  return !!(direct || fid);
+}
+
+function refreshBulletinPhotoHistoryIfNeeded(force = false) {
+  if (deepPhotoFetchInFlight || !refs?.bulletin) return;
+  const now = Date.now();
+  if (!force && (now - lastDeepPhotoFetchMs < 5 * 60 * 1000)) return;
+  deepPhotoFetchInFlight = true;
+  lastDeepPhotoFetchMs = now;
+  onValue(
+    query(refs.bulletin, limitToLast(300)),
+    snap => {
+      deepPhotoFetchInFlight = false;
+      const val = snap.val() || {};
+      const photos = Object.entries(val)
+        .filter(([, item]) => isBulletinPhotoItem(item))
+        .sort((a, b) => (Number(b[1]?.timestamp) || 0) - (Number(a[1]?.timestamp) || 0))
+        .slice(0, 50);
+      cachedDeepBulletinPhotos.clear();
+      photos.forEach(([k, item]) => cachedDeepBulletinPhotos.set(k, item));
+      if (state.isPhotoScreensaverActive) {
+        syncActiveScreensaverWithBulletin(false);
+      }
+    },
+    () => { deepPhotoFetchInFlight = false; },
+    { onlyOnce: true }
+  );
+}
+
+if (role === 'nana') {
+  setTimeout(() => refreshBulletinPhotoHistoryIfNeeded(true), 2500);
+}
+
 function getAllBulletinPhotos() {
-  return Object.entries(state.bulletinSnap || {})
+  const merged = new Map();
+  cachedDeepBulletinPhotos.forEach((item, key) => {
+    merged.set(key, item);
+  });
+  Object.entries(state.bulletinSnap || {}).forEach(([key, item]) => {
+    merged.set(key, item);
+  });
+  return Array.from(merged.entries())
     .map(([key, item]) => ({ key, sourceType: 'chat', ...(item || {}) }))
-    .filter(item => {
-      if (!item || item.systemAlert) return false;
-      const direct = resolveChatPhotoUrl(item);
-      const fid = item.fileId || item.photoFileId || item.telegramFileId;
-      return !!(direct || fid);
-    })
+    .filter(isBulletinPhotoItem)
     .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
 }
 
@@ -3551,6 +3594,10 @@ function getEffectiveScreensaverBrightness() {
 function tryStartPhotoScreensaver() {
   if (!isScreensaverAllowedNow()) return false;
   refreshGoogleAlbumsIfStale(false);
+  const maxChat = Math.max(5, Math.min(50, Number(settings.photoScreensaverMaxPhotos ?? 20) || 20));
+  if (getAllBulletinPhotos().length < maxChat) {
+    refreshBulletinPhotoHistoryIfNeeded(false);
+  }
   const photos = buildScreensaverPlaylist();
   if (!photos.length) return false;
 
