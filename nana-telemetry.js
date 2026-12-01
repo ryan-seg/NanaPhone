@@ -41,6 +41,7 @@ async function postSystemFamilyChatAlert(text) {
 
 let prevTgAlertCharging = null;
 let prevTgAlertBatteryLevel = null;
+let lastObservedUnpluggedAtMs = 0;
 
 function evaluateExtraTelegramBatteryAlerts(level, charging) {
   if (role !== 'nana' || NanaCore.isTelemetryPaused?.()) return;
@@ -55,6 +56,9 @@ function evaluateExtraTelegramBatteryAlerts(level, charging) {
   const prevLvl = prevTgAlertBatteryLevel;
   prevTgAlertCharging = charging;
   prevTgAlertBatteryLevel = level;
+  if (charging === false && prevCh !== false) {
+    lastObservedUnpluggedAtMs = Date.now();
+  }
 
   // Skip first observation on boot so restarting doesn't fire false transition alerts
   if (prevCh === null || prevLvl === null) return;
@@ -74,9 +78,16 @@ function evaluateExtraTelegramBatteryAlerts(level, charging) {
     }).catch(() => {});
   };
 
-  if (prevCh === true && charging === false && settings.tgAlertUnplugged !== false) {
+  // Optional plug/unplug alerts (OFF by default; ignore 90%+ trickle-charge top-off flickers)
+  if (prevCh === true && charging === false && settings.tgAlertUnplugged === true && level < 95) {
     fireWithCooldown('lastUnpluggedAlertAt', 180000, `🔌⚠️ Nana's tablet was unplugged (Battery: ${level}%)`);
-  } else if (prevCh === false && charging === true && settings.tgAlertPluggedIn !== false) {
+  } else if (
+    prevCh === false &&
+    charging === true &&
+    settings.tgAlertPluggedIn === true &&
+    level < 90 &&
+    (Date.now() - lastObservedUnpluggedAtMs >= 60000)
+  ) {
     fireWithCooldown('lastPluggedInAlertAt', 180000, `🔌✅ Nana's tablet is plugged back in and charging (Battery: ${level}%)`);
   }
 

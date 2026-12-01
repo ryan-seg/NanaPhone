@@ -268,7 +268,7 @@ export const settings = {
   nightModeEnabled: true, nightStartHour: 21, nightEndHour: 8, nightBlockCalls: false,
   batteryVoiceMutedUntil: 0, batteryVoiceIntervalMin: 0, batteryVoiceVolume: 85, batteryVoiceThresholdPct: 30,
   batteryChatAlertsEnabled: true,
-  tgAlertUnplugged: true, tgAlertPluggedIn: true, tgAlertBattery50: true,
+  tgAlertUnplugged: false, tgAlertPluggedIn: false, tgAlertBattery50: true,
   lowPowerModeSetting: 'auto', lowPowerBlockVideo: true, lowPowerMaxBrightness: 50, lowPowerDimDelaySec: 45,
   showBulletinBar: true, showReadAloud: false, colorTheme: 'classic-dark',
   voiceMessagingEnabled: true, voiceMessageMaxSec: 30, voiceAutoExtendEnabled: true, voiceHardCapSec: 120, voiceAutoSendSilenceSec: 5, voiceNoSpeechCancelSec: 15, voiceNoiseSuppression: true, voiceTvGuardMode: 'normal', nanaMessageEntryMode: 'choice',
