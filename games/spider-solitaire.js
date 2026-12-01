@@ -788,7 +788,18 @@ export function createSpiderSolitaire(mountEl, options = {}) {
         </div>
         <div class="ss-modal-actions">
           <button type="button" class="ss-btn ss-btn-keep" data-ss="new-cancel">Keep Playing</button>
-          <button type="button" class="ss-btn ss-btn-confirm-new" data-ss="new-confirm">Deal New Game</button>
+          <button type="button" class="ss-btn ss-btn-confirm-new" data-ss="new-confirm">New Game</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="ss-modal-backdrop" data-ss="new-confirm-modal">
+      <div class="ss-modal-card">
+        <h2 class="ss-modal-title">⚠️ Restart This Game?</h2>
+        <p class="ss-modal-sub">This will restart the game. Are you sure?</p>
+        <div class="ss-modal-actions">
+          <button type="button" class="ss-btn ss-btn-keep" data-ss="new-final-no">No</button>
+          <button type="button" class="ss-btn ss-btn-confirm-new" data-ss="new-final-yes">Yes</button>
         </div>
       </div>
     </div>
@@ -833,8 +844,9 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   const flightLayer    = q('flight-layer');
   const dragLayer      = q('drag-layer');
   const confettiCanvas = q('confetti');
-  const newModal       = q('new-modal');
-  const winModal       = q('win-modal');
+  const newModal        = q('new-modal');
+  const newConfirmModal = q('new-confirm-modal');
+  const winModal        = q('win-modal');
   const winSummary     = q('win-summary');
   const relaxedToggleBtn  = q('relaxed-toggle');
   const autoHintToggleBtn = q('autohint-toggle');
@@ -860,7 +872,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   function isActivelyPlayingBoardNow() {
     if (destroyed || !gameState || gameState.completed.length >= 8) return false;
     if (isAnimating || gesture?.isDragging) return false;
-    if (newModal.classList.contains('open') || winModal.classList.contains('open')) return false;
+    if (newModal.classList.contains('open') || newConfirmModal?.classList.contains('open') || winModal.classList.contains('open')) return false;
     if (document.visibilityState !== 'visible') return false;
     if (document.body.classList.contains('screen-dimmed')) return false;
     if (root.offsetParent === null) return false;
@@ -2372,6 +2384,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     clearHint();
     stopConfetti();
     newModal.classList.remove('open');
+    newConfirmModal?.classList.remove('open');
     winModal.classList.remove('open');
     gameState = createInitialGameState(effectiveSuits);
     pendingNewSuits = gameState.suitsCount;
@@ -2429,7 +2442,16 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   });
   newBtn.addEventListener('click', openNewGameModal);
   q('new-cancel').addEventListener('click', () => newModal.classList.remove('open'));
-  q('new-confirm').addEventListener('click', () => startNewGame(pendingNewSuits));
+  q('new-confirm').addEventListener('click', () => {
+    newModal.classList.remove('open');
+    if (newConfirmModal) {
+      newConfirmModal.classList.add('open');
+    } else {
+      startNewGame(pendingNewSuits);
+    }
+  });
+  q('new-final-no')?.addEventListener('click', () => newConfirmModal?.classList.remove('open'));
+  q('new-final-yes')?.addEventListener('click', () => startNewGame(pendingNewSuits));
   q('win-play-again').addEventListener('click', () => startNewGame(gameState.suitsCount));
   soundBtn.addEventListener('click', () => {
     audio.setEnabled(!audio.isEnabled());
@@ -2543,6 +2565,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       cleanupGesture(true);
       clearHint();
       newModal.classList.remove('open');
+      newConfirmModal?.classList.remove('open');
     },
     getState: () => cloneGameState(gameState),
     getAdaptiveStats: () => JSON.parse(JSON.stringify(adaptiveStats)),
