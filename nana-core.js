@@ -1,7 +1,7 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.14";
+export const APP_VERSION = "2.9.15";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast };
@@ -250,10 +250,12 @@ export const refs = {
   dailyUsage:       ref(db, `${basePath}/dailyUsage`),
   videoIssues:      ref(db, `${basePath}/videoIssues`),
   alerts:           ref(db, `${basePath}/alerts`),
+  uxFriction:       ref(db, `${basePath}/uxFriction`),
   reloadCmd:        ref(db, `${basePath}/commands/reloadAt`),
   reloadNanaCmd:    ref(db, `${basePath}/commands/reloadNanaAt`),
   reloadFamilyCmd:  ref(db, `${basePath}/commands/reloadFamilyAt`),
   apkUpdateCmd:     ref(db, `${basePath}/commands/apkUpdate`),
+  remoteAssistCmd:  ref(db, `${basePath}/commands/remoteAssist`),
   connectedInfo:    ref(db, `.info/connected`)
 };
 
@@ -336,6 +338,7 @@ export const state = {
   dailyUsageSnap: {},
   videoIssuesSnap: {},
   alertsSnap: {},
+  uxFrictionSnap: {},
   streamData: { queue: [], currentIndex: 0, state: "paused", savedTimes: {}, viewCounts: {} },
   familyComposerSilent: false,
   lastActivityOrCallMs: Date.now()
@@ -470,7 +473,17 @@ export function bindFeatherTap(el, handler, options = {}) {
     if (instant || !start || ev.pointerId !== start.id) return;
     const dist = Math.hypot(ev.clientX - start.x, ev.clientY - start.y);
     start = null;
-    if (el.disabled || dist > maxMovePx) return;
+    if (el.disabled) return;
+    if (dist > maxMovePx) {
+      if (dist <= 95) {
+        NanaCore.logUxFriction?.('guard_reject', 'tap_drift_exceeded', {
+          distPx: Math.round(dist),
+          maxMovePx,
+          target: (el.innerText || el.id || el.className || 'button').toString().trim().slice(0, 32)
+        });
+      }
+      return;
+    }
     if (preventDefault && ev.cancelable) ev.preventDefault();
     trigger(ev);
   };

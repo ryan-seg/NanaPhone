@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.14";
+} from "./nana-core.js?v=2.9.15";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -226,7 +226,10 @@ function shouldAllowDoubleLetter(lastWord, c, timeSinceLastTapMs) {
   if (NEVER_DOUBLE_LETTERS.has(c)) return false; // Never allow vv, uu, yy, ww, hh, ii, aa, kk
   if (lastWord.length <= 1) return false; // NO English word starts with a double letter (blocks LL, mm, gg, ss, bb at word start)
   const doubleGuardMs = Math.max(400, Number(settings.keyGuardMs ?? 350));
-  if (timeSinceLastTapMs < doubleGuardMs) return false;
+  if (timeSinceLastTapMs < doubleGuardMs) {
+    NanaCore.logUxFriction?.('guard_reject', 'double_letter_timing', { key: c, gapMs: Math.round(timeSinceLastTapMs), minGapMs: doubleGuardMs });
+    return false;
+  }
   // Block if the word already has a double letter immediately preceding (stops "lloovvee")
   if (lastWord.length >= 3 && lastWord.slice(-2, -1) === lastWord.slice(-3, -2)) return false;
   // Only allow if `lastWord + c` is an actual prefix of a valid double-letter word in Nana's vocabulary!
@@ -513,10 +516,16 @@ window.deleteLastSeniorWord = (ev) => {
     ev.stopPropagation();
   }
   const now = Date.now();
-  if (now - lastKeyTapMs < 160) return;
+  if (now - lastKeyTapMs < 160) {
+    NanaCore.logUxFriction?.('guard_reject', 'word_delete_cooldown', { gapMs: now - lastKeyTapMs, minGapMs: 160 });
+    return;
+  }
   lastKeyTapMs = now;
   const input = $('nana-chat-input');
   if (!input) return;
+  if ((input.value || '').trim()) {
+    NanaCore.logUxFriction?.('kb_backspace', 'deleted_word', { charsLeft: (input.value || '').trim().length });
+  }
   input.value = (input.value || '').trimEnd().replace(/\S+$/, '');
   resetKeyboardAutoHideTimer();
   window.wakeScreenAndResetDimTimer?.();
@@ -736,6 +745,10 @@ function resetKeyboardAutoHideTimer() {
   const sec = Number(settings.keyboardTimeoutSec ?? 60);
   if (sec > 0) {
     keyboardHideTimer = setTimeout(() => {
+      if ($('bulletin-modal')?.classList.contains('kb-fullscreen')) {
+        const charsTyped = ($('nana-chat-input')?.value || '').trim().length;
+        NanaCore.logUxFriction?.('kb_timeout', `Keyboard timed out after ${sec}s`, { charsTyped });
+      }
       window.closeSeniorKeyboard(true);
       syncChatInputDisplay();
     }, sec * 1000);
@@ -954,14 +967,20 @@ window.typeSeniorKey = (char, ev) => {
   const timeSinceLastTap = now - lastKeyTapMs;
 
   // 1. Emoji Knuckle Guard: Ignore accidental emoji brushes within 300ms of typing a letter
-  if (isEmoji && (now - lastLetterTapMs < 300)) return;
+  if (isEmoji && (now - lastLetterTapMs < 300)) {
+    NanaCore.logUxFriction?.('guard_reject', 'emoji_knuckle_guard', { key: char, gapMs: now - lastLetterTapMs, minGapMs: 300 });
+    return;
+  }
 
   // 2. Cooldown respects configured keyGuardMs without slowing normal multi-key typing
   const sameKeyGap = cfgGuard > 0 ? Math.max(250, cfgGuard) : 90;
   const minGap = char === 'BACKSPACE'
     ? (sameKey ? 180 : 80)
     : (sameKey ? sameKeyGap : 130);
-  if (timeSinceLastTap < minGap) return;
+  if (timeSinceLastTap < minGap) {
+    NanaCore.logUxFriction?.('guard_reject', 'key_cooldown', { key: char, gapMs: timeSinceLastTap, minGapMs: minGap });
+    return;
+  }
 
   const input = $('nana-chat-input');
   if (!input) return;
@@ -1043,7 +1062,10 @@ window.kbHideTapped = (ev) => {
   }
   const now = Date.now();
   if (now - lastKbHideHandledAt < 500) return;
-  if (now - lastKeyTapMs < 180) return;
+  if (now - lastKeyTapMs < 180) {
+    NanaCore.logUxFriction?.('guard_reject', 'kb_hide_cooldown', { gapMs: now - lastKeyTapMs, minGapMs: 180 });
+    return;
+  }
   lastKbHideHandledAt = now;
   window.closeSeniorKeyboard(true);
 };
@@ -1064,8 +1086,13 @@ window.submitTypedNanaMessage = async () => {
     return;
   }
   const input = $('nana-chat-input');
-  if (!input || (Date.now() - lastKeyTapMs < 180) || !input.value.trim()) return;
+  if (!input || !input.value.trim()) return;
+  if (Date.now() - lastKeyTapMs < 180) {
+    NanaCore.logUxFriction?.('guard_reject', 'send_after_key_guard', { gapMs: Date.now() - lastKeyTapMs, minGapMs: 180 });
+    return;
+  }
   if (Date.now() - lastChatSendMs < 4000) {
+    NanaCore.logUxFriction?.('guard_reject', 'send_4s_cooldown', { gapMs: Date.now() - lastChatSendMs, minGapMs: 4000 });
     const st = $('tg-send-status');
     if (st) { st.style.color = "#ffff00"; st.innerText = "⏳ One moment, then tap Send again"; }
     return;
@@ -1524,7 +1551,10 @@ async function markVoiceListenedByNana(msgKey) {
 window.toggleChatVoiceMessage = async (msgKey) => {
   if (settings.voiceMessagingEnabled === false) return;
   const now = Date.now();
-  if (now - lastVoiceTapAt < VOICE_PLAY_GUARD_MS) return; // Shaky-finger debounce
+  if (now - lastVoiceTapAt < VOICE_PLAY_GUARD_MS) {
+    NanaCore.logUxFriction?.('guard_reject', 'voice_play_guard', { gapMs: now - lastVoiceTapAt, minGapMs: VOICE_PLAY_GUARD_MS });
+    return; // Shaky-finger debounce
+  }
   lastVoiceTapAt = now;
 
   const item = state.bulletinSnap[msgKey];
@@ -2004,7 +2034,11 @@ function ensureVoiceRecordOverlay() {
   document.body.appendChild(ov);
 
   NanaCore.bindFeatherTap($('nana-rec-done-btn'), () => {
-    if (Date.now() - recStartedAtMs < VOICE_REC_GUARD_MS) return;
+    const gap = Date.now() - recStartedAtMs;
+    if (gap < VOICE_REC_GUARD_MS) {
+      NanaCore.logUxFriction?.('guard_reject', 'voice_rec_done_guard', { gapMs: gap, minGapMs: VOICE_REC_GUARD_MS });
+      return;
+    }
     recManualDone = true;
     if (activeRecorder && activeRecorder.state === 'recording') {
       try { activeRecorder.stop(); } catch (_) { cancelNanaVoiceRecording(true); }
@@ -2018,7 +2052,11 @@ function ensureVoiceRecordOverlay() {
     recLastSpeechAtMs = Date.now();
   }, { instant: true });
   NanaCore.bindFeatherTap($('nana-rec-cancel-btn'), () => {
-    if (Date.now() - recStartedAtMs < VOICE_REC_GUARD_MS) return;
+    const gap = Date.now() - recStartedAtMs;
+    if (gap < VOICE_REC_GUARD_MS) {
+      NanaCore.logUxFriction?.('guard_reject', 'voice_rec_cancel_guard', { gapMs: gap, minGapMs: VOICE_REC_GUARD_MS });
+      return;
+    }
     cancelNanaVoiceRecording(false);
   }, { instant: true });
   return ov;
@@ -2519,16 +2557,28 @@ function ensureReplyChooserOverlay() {
   document.body.appendChild(ov);
 
   NanaCore.bindFeatherTap($('nana-chooser-speak-btn'), () => {
-    if (Date.now() - chooserOpenedAtMs < 260) return;
+    const gap = Date.now() - chooserOpenedAtMs;
+    if (gap < 260) {
+      NanaCore.logUxFriction?.('guard_reject', 'reply_chooser_guard', { target: 'speak', gapMs: gap, minGapMs: 260 });
+      return;
+    }
     window.closeReplyChooser();
     window.startNanaVoiceRecording();
   }, { instant: true });
   NanaCore.bindFeatherTap($('nana-chooser-type-btn'), () => {
-    if (Date.now() - chooserOpenedAtMs < 260) return;
+    const gap = Date.now() - chooserOpenedAtMs;
+    if (gap < 260) {
+      NanaCore.logUxFriction?.('guard_reject', 'reply_chooser_guard', { target: 'type', gapMs: gap, minGapMs: 260 });
+      return;
+    }
     window.openActualSeniorKeyboard();
   }, { instant: true });
   NanaCore.bindFeatherTap($('nana-chooser-back-btn'), () => {
-    if (Date.now() - chooserOpenedAtMs < 260) return;
+    const gap = Date.now() - chooserOpenedAtMs;
+    if (gap < 260) {
+      NanaCore.logUxFriction?.('guard_reject', 'reply_chooser_guard', { target: 'back', gapMs: gap, minGapMs: 260 });
+      return;
+    }
     window.closeReplyChooser();
   }, { instant: true });
   return ov;
