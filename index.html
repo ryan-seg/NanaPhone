@@ -7,10 +7,10 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="nanaphone-page-version" content="2.9.6">
+  <meta name="nanaphone-page-version" content="2.9.13">
   <link rel="icon" href="data:,">
   <script>
-    window.__NANA_PAGE_VERSION = "2.9.6";
+    window.__NANA_PAGE_VERSION = "2.9.13";
     (function () {
       function ok() {
         var sv = (getComputedStyle(document.documentElement).getPropertyValue('--nana-styles-version') || '').replace(/["'\s]/g, '');
@@ -36,7 +36,7 @@
   <title>NanaPhone Portal</title>
   <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
   <script defer crossorigin src="https://unpkg.com/@daily-co/daily-js"></script>
-  <link rel="stylesheet" href="styles.css?v=2.9.8">
+  <link rel="stylesheet" href="styles.css?v=2.9.13">
   <link rel="stylesheet" href="games/spider-solitaire.css?v=2.9.8">
 </head>
 <body>
@@ -123,6 +123,7 @@
         <button class="nav-pill-btn chat-pill-x active-tab">✈️ Family Chat</button>
         <button class="nav-pill-btn radio-pill-x" onclick="switchNanaMainTab('radio')">🎻 Classic FM</button>
         <button class="nav-pill-btn video-pill-x" onclick="switchNanaMainTab('video')">🎬 Video</button>
+        <button class="nav-pill-btn patience-pill-x" onclick="switchNanaMainTab('patience')">🕷️ Patience</button>
       </div>
       <div id="tg-send-status" style="font-size:0.95rem;color:#4ade80;font-weight:800;">🟢 Connected to Family Group</div>
     </div>
@@ -130,29 +131,29 @@
     <div class="tg-composer-area">
       <div class="tg-input-row">
         <input id="nana-chat-input" type="hidden" value="" />
-        <div id="nana-chat-display" class="tg-text-display" onclick="openSeniorKeyboard()" title="Tap while typing to hear your message read aloud">
+        <div id="nana-chat-display" class="tg-text-display" title="Tap while typing to hear your message read aloud">
           <span id="nana-chat-placeholder" class="tg-placeholder">Tap here to open big keyboard...</span>
           <span id="nana-chat-typed"></span><span id="nana-chat-cursor" class="tg-flashing-cursor"></span>
         </div>
         <input id="family-chat-native-input" class="tg-family-native-input" type="text" maxlength="500" placeholder="Type a message..." autocomplete="on" enterkeyhint="send" />
-        <button class="tg-send-btn" onclick="submitTypedNanaMessage()"><span>Send</span> <span>➤</span></button>
+        <button class="tg-send-btn"><span>Send</span> <span>➤</span></button>
       </div>
     </div>
     <div id="senior-onscreen-keyboard" oncontextmenu="return false;">
       <div class="emoji-fav-row">
-        <button class="emoji-key-btn" onpointerup="typeSeniorKey('💋', event)">💋</button>
-        <button class="emoji-key-btn" onpointerup="typeSeniorKey('❤️', event)">❤️</button>
-        <button class="emoji-key-btn" onpointerup="typeSeniorKey('☘️', event)">☘️</button>
-        <button class="emoji-key-btn" onpointerup="typeSeniorKey('👍', event)">👍</button>
-        <button class="emoji-key-btn" onpointerup="typeSeniorKey('😘', event)">😘</button>
+        <button class="emoji-key-btn" onpointerdown="typeSeniorKey('💋', event)">💋</button>
+        <button class="emoji-key-btn" onpointerdown="typeSeniorKey('❤️', event)">❤️</button>
+        <button class="emoji-key-btn" onpointerdown="typeSeniorKey('☘️', event)">☘️</button>
+        <button class="emoji-key-btn" onpointerdown="typeSeniorKey('👍', event)">👍</button>
+        <button class="emoji-key-btn" onpointerdown="typeSeniorKey('😘', event)">😘</button>
       </div>
       <!-- Giant 3-Slot Predictive Text & Auto-Correct Bar -->
       <div id="nana-word-suggestions" class="nana-word-suggestions"></div>
       <div id="senior-kb-letters-container" class="kb-rows-wrapper"></div>
       <div class="kb-bottom-bar" style="grid-template-columns: 2.5fr 2.0fr 5.0fr;">
-        <button class="kb-letter-btn kb-view-msgs-btn" style="background:#334155;color:#fff;" onclick="kbHideTapped()">⬅️ Back to Chat</button>
-        <button class="kb-letter-btn" style="background:#991b1b;color:#fef08a;border-color:#f87171;font-size:clamp(1.1rem,1.9vw,1.45rem);" onpointerup="deleteLastSeniorWord(event)">⌫ Word</button>
-        <button class="kb-letter-btn" style="background:var(--key-bg);" onpointerup="typeSeniorKey(' ', event)">SPACE BAR</button>
+        <button class="kb-letter-btn kb-view-msgs-btn" style="background:#334155;color:#fff;" onpointerdown="kbHideTapped(event)" onclick="kbHideTapped(event)">⬅️ Back to Chat</button>
+        <button class="kb-letter-btn" style="background:#991b1b;color:#fef08a;border-color:#f87171;font-size:clamp(1.1rem,1.9vw,1.45rem);" onpointerdown="deleteLastSeniorWord(event)">⌫ Word</button>
+        <button class="kb-letter-btn" style="background:var(--key-bg);" onpointerdown="typeSeniorKey(' ', event)">SPACE BAR</button>
       </div>
     </div>
   </div>
@@ -178,7 +179,7 @@
     <button class="cancel-btn" style="background:#22c55e;color:#000;padding:12px 40px;font-size:1.35rem;" onclick="closePhoneGuideModal()">✔ Got It</button>
   </div>
 
-  <!-- 1. Nana's Main Grid Screen (Tidied: 4 Full-Width Tabs, Single-Row Status Strip, Larger Photo Cards) -->
+  <!-- 1. Nana's Main Grid Screen (5 Full-Width Tabs + Staff Pill, Single-Row Status Strip, 8 Contact Cards) -->
   <div id="grid-screen" class="screen active">
     <div class="header-bar">
       <div class="header-pills" style="width:100%;justify-content:space-between;">
@@ -186,8 +187,8 @@
         <button class="nav-pill-btn chat-pill-x" style="flex:1;" onclick="switchNanaMainTab('chat')">✈️ Family Chat <span id="chat-unread-badge" class="chat-unread-badge">NEW</span></button>
         <button class="nav-pill-btn radio-pill-x" style="flex:1;" onclick="switchNanaMainTab('radio')">🎻 Classic FM</button>
         <button class="nav-pill-btn video-pill-x" style="flex:1;" onclick="switchNanaMainTab('video')">🎬 Video</button>
+        <button class="nav-pill-btn patience-pill-x" style="flex:1;" onclick="switchNanaMainTab('patience')">🕷️ Patience</button>
         <button id="nana-corner-staff-btn" class="staff-pill" type="button" title="Hold for 2 seconds for Care Home Staff Controls">🏥 Staff</button>
-        <div class="gear-pill" onclick="openAdminPinModal()" title="Supervisor Controls">⚙️ v2.9.6</div>
       </div>
     </div>
 
@@ -228,6 +229,7 @@
         <button class="nav-pill-btn chat-pill-x" onclick="switchNanaMainTab('chat')">✈️ Family Chat</button>
         <button class="nav-pill-btn radio-pill-x active-tab">🎻 Classic FM</button>
         <button class="nav-pill-btn video-pill-x" onclick="switchNanaMainTab('video')">🎬 Video</button>
+        <button class="nav-pill-btn patience-pill-x" onclick="switchNanaMainTab('patience')">🕷️ Patience</button>
       </div>
       <div id="radio-status-label" style="font-size:1.45rem;font-weight:900;color:var(--text-accent);">Radio Off</div>
     </div>
@@ -256,6 +258,7 @@
         <button class="nav-pill-btn chat-pill-x" onclick="switchNanaMainTab('chat')">✈️ Family Chat</button>
         <button class="nav-pill-btn radio-pill-x" onclick="switchNanaMainTab('radio')">🎻 Classic FM</button>
         <button class="nav-pill-btn video-pill-x active-tab">🎬 Video</button>
+        <button class="nav-pill-btn patience-pill-x" onclick="switchNanaMainTab('patience')">🕷️ Patience</button>
       </div>
       <div id="video-title-banner" style="font-size:1.3rem;font-weight:900;color:var(--text-accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🎬 Family Video Player</div>
     </div>
@@ -288,8 +291,8 @@
         <button class="nav-pill-btn chat-pill-x" onclick="switchNanaMainTab('chat')">✈️ Family Chat</button>
         <button class="nav-pill-btn radio-pill-x" onclick="switchNanaMainTab('radio')">🎻 Classic FM</button>
         <button class="nav-pill-btn video-pill-x" onclick="switchNanaMainTab('video')">🎬 Video</button>
+        <button class="nav-pill-btn patience-pill-x active-tab">🕷️ Patience</button>
       </div>
-      <div style="font-size:1.35rem;font-weight:900;color:var(--text-accent);white-space:nowrap;">🕷️ Patience</div>
     </div>
     <div id="patience-game-mount"></div>
   </div>
@@ -590,7 +593,7 @@
   <div id="family-members-modal">
     <h2 style="font-size:1.65rem;color:#fef08a;margin:0 0 4px 0;">👥 Manage Family Members</h2>
     <p style="font-size:0.88rem;color:#cbd5e1;margin:0 0 10px 0;max-width:600px;line-height:1.4;">
-      Add extra family members below. If they connect Telegram, Nana can call them (her screen shows Patience in Slot #1 plus the <strong>7 most recently called</strong> Telegram-connected people). Without Telegram, they can still call Nana using their personal link, and all chat stays in the shared Telegram group.
+      Add extra family members below. If they connect Telegram, Nana can call them (her screen shows the <strong>8 most recently called</strong> Telegram-connected people; Patience is now in the top bar). Without Telegram, they can still call Nana using their personal link, and all chat stays in the shared Telegram group.
     </p>
 
     <div class="settings-card" style="width:94vw;max-width:600px;margin-bottom:12px;">
@@ -662,13 +665,13 @@
     </div>
   </div>
 
-  <script type="module" src="nana-core.js?v=2.9.9"></script>
-  <script type="module" src="nana-settings.js?v=2.9.6"></script>
-  <script type="module" src="nana-chat.js?v=2.9.11"></script>
-  <script type="module" src="nana-video.js?v=2.9.6"></script>
-  <script type="module" src="nana-popups.js?v=2.9.6"></script>
-  <script type="module" src="nana-telemetry.js?v=2.9.10"></script>
-  <script type="module" src="nana-members.js?v=2.9.6"></script>
-  <script type="module" src="app.js?v=2.9.8"></script>
+  <script type="module" src="nana-core.js?v=2.9.13"></script>
+  <script type="module" src="nana-settings.js?v=2.9.13"></script>
+  <script type="module" src="nana-chat.js?v=2.9.13"></script>
+  <script type="module" src="nana-video.js?v=2.9.13"></script>
+  <script type="module" src="nana-popups.js?v=2.9.13"></script>
+  <script type="module" src="nana-telemetry.js?v=2.9.13"></script>
+  <script type="module" src="nana-members.js?v=2.9.13"></script>
+  <script type="module" src="app.js?v=2.9.13"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast } from "./nana-core.js?v=2.9.6";
+import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast } from "./nana-core.js?v=2.9.13";
 
 const {
   SERVICE_TOKEN, PORTAL_NODE_ID, GOOGLE_SCRIPT_URL,
@@ -782,26 +782,13 @@ window.submitNanaQuestionAnswer = async (choice) => {
   if (qData.type === 'idle_patience_prompt') {
     if (choice === 'YES') {
       const steps = [];
-      const alreadyOnHome = $('grid-screen')?.classList.contains('active') && $('bulletin-modal')?.style.display !== 'flex';
-      if (!alreadyOnHome) {
+      const alreadyOnPatience = $('patience-screen')?.classList.contains('active') && $('bulletin-modal')?.style.display !== 'flex';
+      if (!alreadyOnPatience) {
         steps.push({
-          getTarget: () => getVisibleNavButton('calls-pill'),
-          action: () => {
-            if ($('bulletin-modal')?.style.display === 'flex') window.closeFamilyBulletin?.();
-            hooks.pauseVideo?.('switched_tab');
-            window.stopRadioAndSync?.(true);
-            NanaCore.showScreen?.('grid-screen');
-            hooks.renderContacts?.(state.connectedMemberIds);
-          }
+          getTarget: () => getVisibleNavButton('patience-pill-x') || $('calling-off-patience-btn'),
+          action: () => window.switchNanaMainTab?.('patience', true)
         });
       }
-      steps.push({
-        getTarget: () => {
-          const gridCard = document.querySelector('#family-grid .patience-card');
-          return getElementCenter(gridCard) ? gridCard : $('calling-off-patience-btn');
-        },
-        action: () => window.switchNanaMainTab?.('patience', true)
-      });
       await runGuidedStarTour('patience', yesBtnCenter, steps, isSilent);
     }
     return;

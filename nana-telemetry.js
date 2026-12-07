@@ -1,6 +1,7 @@
 import {
-  $, NanaCore, esc, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.6";
+  $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
+  update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
+} from "./nana-core.js?v=2.9.13";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -373,6 +374,37 @@ if (role === 'nana') {
   setInterval(() => updateTopOrientationBanner(false), 10000);
 }
 
+function attachStaffHoldHandler(btn) {
+  if (!btn || btn.dataset.holdWired === '1') return;
+  btn.dataset.holdWired = '1';
+  btn.title = 'Hold for 2 seconds for Care Home Staff Controls';
+  let holdTimer = null;
+  const cancelHold = () => {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    btn.classList.remove('is-holding');
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.isPrimary === false) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopPropagation();
+    cancelHold();
+    // Force reflow so the 2s CSS fill animation restarts cleanly on every hold
+    void btn.offsetWidth;
+    btn.classList.add('is-holding');
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      btn.classList.remove('is-holding');
+      window.openCareHomeStaffGate?.();
+    }, 2000);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(evt => {
+    btn.addEventListener(evt, cancelHold);
+  });
+}
+
 // Discreet "🏥 Staff" button placed inside the tappable header bar (below the top 52px/62px kiosk touch-blocker)
 function ensureCornerStaffAccessBtn() {
   if (role !== 'nana') return;
@@ -384,36 +416,33 @@ function ensureCornerStaffAccessBtn() {
   }
 
   const headerPills = document.querySelector('#grid-screen .header-pills');
-  if (headerPills && !$('nana-corner-staff-btn')) {
-    const btn = document.createElement('button');
-    btn.id = 'nana-corner-staff-btn';
-    btn.type = 'button';
-    btn.className = 'staff-pill';
-    btn.textContent = '🏥 Staff';
-    btn.title = 'Care Home Staff Controls';
-    btn.onclick = (ev) => {
-      ev.stopPropagation();
-      window.openCareHomeStaffGate();
-    };
-    const gear = headerPills.querySelector('.gear-pill');
-    headerPills.insertBefore(btn, gear || null);
+  if (headerPills) {
+    let homeStaffBtn = $('nana-corner-staff-btn');
+    if (!homeStaffBtn) {
+      homeStaffBtn = document.createElement('button');
+      homeStaffBtn.id = 'nana-corner-staff-btn';
+      homeStaffBtn.type = 'button';
+      homeStaffBtn.className = 'staff-pill';
+      homeStaffBtn.textContent = '🏥 Staff';
+      const gear = headerPills.querySelector('.gear-pill');
+      headerPills.insertBefore(homeStaffBtn, gear || null);
+    }
+    attachStaffHoldHandler(homeStaffBtn);
   }
 
-  // Also ensure a tappable "🏥 Staff" pill is available on Radio, Video, Patience, and Family Chat headers (all >= 68px from top)
+  // Also ensure a 2s-hold "🏥 Staff" pill is available on Radio, Video, Patience, and Family Chat headers (all >= 68px from top)
   ['#radio-screen .nana-top-nav', '#video-screen .nana-top-nav', '#patience-screen .nana-top-nav', '#bulletin-modal .tg-header'].forEach(sel => {
     const nav = document.querySelector(sel);
-    if (nav && !nav.querySelector('.staff-pill')) {
-      const b = document.createElement('button');
+    if (!nav) return;
+    let b = nav.querySelector('.staff-pill');
+    if (!b) {
+      b = document.createElement('button');
       b.type = 'button';
       b.className = 'staff-pill';
       b.textContent = '🏥 Staff';
-      b.title = 'Care Home Staff Controls';
-      b.onclick = (ev) => {
-        ev.stopPropagation();
-        window.openCareHomeStaffGate();
-      };
       nav.appendChild(b);
     }
+    attachStaffHoldHandler(b);
   });
 }
 
@@ -433,13 +462,13 @@ function positionUnpluggedBannerOverRadioAndVideo() {
   const chatBtn = nav?.querySelector('.chat-pill-x');
   const radioBtn = nav?.querySelector('.radio-pill-x');
   const videoBtn = nav?.querySelector('.video-pill-x');
-  const gearBtn = nav?.querySelector('.gear-pill');
+  const staffOrGearBtn = nav?.querySelector('.staff-pill') || nav?.querySelector('.gear-pill');
 
   const vw = window.innerWidth || 1024;
   const chatRect = chatBtn?.getBoundingClientRect();
   const radioRect = radioBtn?.getBoundingClientRect();
   const videoRect = videoBtn?.getBoundingClientRect();
-  const gearRect = gearBtn?.getBoundingClientRect();
+  const rightBtnRect = staffOrGearBtn?.getBoundingClientRect();
   if (!nav || (!(chatRect?.width > 0) && !(radioRect?.width > 0) && !(videoRect?.width > 0))) return;
 
   const afterChatLeft = (chatRect && chatRect.width > 0) ? Math.ceil(chatRect.right + 8) : Math.round(vw * 0.45);
@@ -448,9 +477,9 @@ function positionUnpluggedBannerOverRadioAndVideo() {
     : afterChatLeft;
 
   let rightEdgePx = vw - 10;
-  if (navSel === '#grid-screen .header-bar' && gearRect && gearRect.width > 0) {
-    const beforeGear = Math.floor(gearRect.left - 8);
-    if (beforeGear - leftPx >= 240) rightEdgePx = beforeGear;
+  if (navSel === '#grid-screen .header-bar' && rightBtnRect && rightBtnRect.width > 0) {
+    const beforeRightBtn = Math.floor(rightBtnRect.left - 8);
+    if (beforeRightBtn - leftPx >= 240) rightEdgePx = beforeRightBtn;
   } else if (videoRect && videoRect.width > 0) {
     rightEdgePx = Math.max(rightEdgePx, Math.ceil(videoRect.right));
   }
@@ -546,6 +575,7 @@ function ensureCareHomeModal() {
   ].join(';');
 
   const rows = [
+    ['1','2','3','4','5','6','7','8','9','0'],
     ['Q','W','E','R','T','Y','U','I','O','P'],
     ['A','S','D','F','G','H','J','K','L'],
     ['Z','X','C','V','B','N','M','⌫','CLR']
@@ -557,7 +587,7 @@ function ensureCareHomeModal() {
         const isAction = k === '⌫' || k === 'CLR';
         const bg = k === 'CLR' ? '#7f1d1d' : (k === '⌫' ? '#475569' : '#1e293b');
         const w = isAction ? '86px' : '64px';
-        return `<button type="button" class="ch-key-btn" data-chkey="${k}" style="width:${w};height:58px;background:${bg};color:#fff;border:2px solid #94a3b8;border-radius:14px;font-size:1.45rem;font-weight:900;cursor:pointer;box-shadow:0 4px 10px rgba(0,0,0,0.45);">${k}</button>`;
+        return `<button type="button" class="ch-key-btn" data-chkey="${k}" style="width:${w};height:50px;background:${bg};color:#fff;border:2px solid #94a3b8;border-radius:14px;font-size:1.4rem;font-weight:900;cursor:pointer;box-shadow:0 4px 10px rgba(0,0,0,0.45);">${k}</button>`;
       }).join('')}
     </div>
   `).join('');
@@ -651,10 +681,10 @@ function ensureCareHomeModal() {
 
   modal.addEventListener('pointerdown', resetCareHomeUnlockedIdleTimer, { passive: true });
   modal.querySelectorAll('.ch-key-btn').forEach(btn => {
-    btn.addEventListener('click', (ev) => {
+    NanaCore.bindFeatherTap(btn, (ev) => {
       ev.stopPropagation();
       handleCareHomeKeyPress(btn.dataset.chkey);
-    });
+    }, { instant: true });
   });
 
   $('care-home-cancel-btn')?.addEventListener('click', () => window.closeCareHomeStaffModal(false));
@@ -705,18 +735,26 @@ function refreshCareHomeUnlockedUI() {
   }
 }
 
-function handleCareHomeKeyPress(key) {
+async function handleCareHomeKeyPress(key) {
   if (!key) return;
+  careHomeSecondsLeft = 10;
+  if ($('care-home-timer-pill') && $('care-home-gate-step')?.style.display !== 'none') {
+    $('care-home-timer-pill').textContent = `⏱️ ${careHomeSecondsLeft}s`;
+  }
   if (key === 'CLR') {
     careHomeTypedText = "";
   } else if (key === '⌫' || key === 'BACKSPACE') {
     careHomeTypedText = careHomeTypedText.slice(0, -1);
-  } else if (/^[A-Za-z]$/.test(key) && careHomeTypedText.length < 10) {
+  } else if (/^[A-Za-z0-9]$/.test(key) && careHomeTypedText.length < 10) {
     careHomeTypedText += key.toUpperCase();
   }
 
   const box = $('care-home-typed-box');
-  if (box) box.textContent = careHomeTypedText || "_";
+  if (box) {
+    box.textContent = /^\d+$/.test(careHomeTypedText)
+      ? "●".repeat(careHomeTypedText.length)
+      : (careHomeTypedText || "_");
+  }
 
   if (careHomeTypedText.trim().toLowerCase() === 'canford') {
     clearInterval(careHomeCountdownTimer);
@@ -725,6 +763,14 @@ function handleCareHomeKeyPress(key) {
     if ($('care-home-actions-step')) $('care-home-actions-step').style.display = 'flex';
     refreshCareHomeUnlockedUI();
     resetCareHomeUnlockedIdleTimer();
+  } else if (/^\d{4}$/.test(careHomeTypedText)) {
+    const candidate = careHomeTypedText;
+    const h = await sha256Hex("nana-pin-salt:" + candidate);
+    if ($('care-home-staff-modal')?.style.display !== 'flex' || careHomeTypedText !== candidate) return;
+    if (h === EXPECTED_PIN_HASH) {
+      window.closeCareHomeStaffModal(false);
+      window.openAdminSettingsUnlocked?.();
+    }
   }
 }
 
@@ -742,7 +788,7 @@ window.addEventListener('keydown', (ev) => {
   if (ev.key === 'Backspace') {
     ev.preventDefault();
     handleCareHomeKeyPress('⌫');
-  } else if (/^[a-zA-Z]$/.test(ev.key)) {
+  } else if (/^[a-zA-Z0-9]$/.test(ev.key)) {
     handleCareHomeKeyPress(ev.key);
   }
 });

@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.6";
+} from "./nana-core.js?v=2.9.13";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -674,6 +674,25 @@ window.closeAdminPinModal = () => {
 };
 window.clearPinDigits = () => { enteredPin = ""; if ($('pin-dots-display')) $('pin-dots-display').innerText = ""; };
 
+function showUnlockedAdminModal() {
+  clearAdminPinTimer();
+  window.AndroidBridge?.unlockAdminForFiveMinutes?.();
+  const cards = $('shared-settings-cards'), mount = $('gear-settings-mount');
+  if (cards && mount && cards.parentElement !== mount) mount.appendChild(cards);
+  if ($('admin-modal-title')) $('admin-modal-title').innerText = `🔓 Unlocked (v${CONFIG.appVersion})`;
+  if ($('admin-modal-sub')) $('admin-modal-sub').innerText = 'Supervisor controls unlocked';
+  if ($('pin-keypad-section')) $('pin-keypad-section').style.display = 'none';
+  if ($('admin-actions-section')) $('admin-actions-section').style.display = 'flex';
+  if ($('admin-pin-modal')) $('admin-pin-modal').style.display = 'flex';
+  window.syncTelemetryPauseUI?.();
+  refreshSettingsUI();
+}
+
+window.openAdminSettingsUnlocked = () => {
+  enteredPin = "";
+  showUnlockedAdminModal();
+};
+
 window.pressPinDigit = async (d) => {
   if (enteredPin.length >= 4) return;
   enteredPin += d;
@@ -687,16 +706,7 @@ window.pressPinDigit = async (d) => {
     const candidateHash = await sha256Hex("nana-pin-salt:" + pinSnapshot);
     if ($('admin-pin-modal')?.style.display !== 'flex') return;
     if (candidateHash === EXPECTED_PIN_HASH) {
-      clearAdminPinTimer();
-      window.AndroidBridge?.unlockAdminForFiveMinutes?.();
-      const cards = $('shared-settings-cards'), mount = $('gear-settings-mount');
-      if (cards && mount && cards.parentElement !== mount) mount.appendChild(cards);
-      if ($('admin-modal-title')) $('admin-modal-title').innerText = `🔓 Unlocked (v${CONFIG.appVersion})`;
-      if ($('admin-modal-sub')) $('admin-modal-sub').innerText = 'Supervisor controls unlocked';
-      if ($('pin-keypad-section')) $('pin-keypad-section').style.display = 'none';
-      if ($('admin-actions-section')) $('admin-actions-section').style.display = 'flex';
-      window.syncTelemetryPauseUI?.();
-      refreshSettingsUI();
+      showUnlockedAdminModal();
     } else {
       if ($('pin-dots-display')) $('pin-dots-display').innerText = "❌";
       setTimeout(window.clearPinDigits, 700);
