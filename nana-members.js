@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, set, update, remove
-} from "./nana-core.js?v=2.9.6";
+} from "./nana-core.js?v=2.9.13";
 
 const {
   CONFIG, SERVICE_TOKEN, role, activeFamilyMember, isAdminFamilyMember,
@@ -512,7 +512,7 @@ export function renderManageFamilyMembersList() {
 
   const summary = $('fm-grid-summary-lbl');
   if (summary) {
-    summary.innerText = `${CONFIG.familyMembers.length} total • ${connectedCount} with Telegram connected${connectedCount > 7 ? ' (top 7 most recently called shown on Nana’s screen alongside Patience)' : ''}`;
+    summary.innerText = `${CONFIG.familyMembers.length} total • ${connectedCount} with Telegram connected${connectedCount > 8 ? ' (top 8 most recently called shown on Nana’s screen)' : ''}`;
   }
 
   box.innerHTML = '';

@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.6";
+} from "./nana-core.js?v=2.9.13";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -225,7 +225,8 @@ function shouldAllowDoubleLetter(lastWord, c, timeSinceLastTapMs) {
   if (c === 'x') return true; // Always allow "xxxx" kisses
   if (NEVER_DOUBLE_LETTERS.has(c)) return false; // Never allow vv, uu, yy, ww, hh, ii, aa, kk
   if (lastWord.length <= 1) return false; // NO English word starts with a double letter (blocks LL, mm, gg, ss, bb at word start)
-  if (timeSinceLastTapMs < 850) return false; // Require deliberate pause (>850ms) for any double letter
+  const doubleGuardMs = Math.max(400, Number(settings.keyGuardMs ?? 350));
+  if (timeSinceLastTapMs < doubleGuardMs) return false;
   // Block if the word already has a double letter immediately preceding (stops "lloovvee")
   if (lastWord.length >= 3 && lastWord.slice(-2, -1) === lastWord.slice(-3, -2)) return false;
   // Only allow if `lastWord + c` is an actual prefix of a valid double-letter word in Nana's vocabulary!
@@ -470,8 +471,13 @@ function renderWordSuggestionsBar() {
     const btn = document.createElement('button');
     btn.className = 'nana-predict-btn' + (sug.isAutoFix ? ' autocorrect-match' : '');
     btn.textContent = sug.isAutoFix ? `✨ ${sug.text}` : sug.text;
-    btn.onpointerup = (ev) => {
-      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+    btn.onpointerdown = (ev) => {
+      if (ev) {
+        if (ev.isPrimary === false) return;
+        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
       applySuggestedWord(sug);
     };
     bar.appendChild(btn);
@@ -500,9 +506,14 @@ function applySuggestedWord(sug) {
 }
 
 window.deleteLastSeniorWord = (ev) => {
-  if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+  if (ev) {
+    if (ev.isPrimary === false) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
   const now = Date.now();
-  if (now - lastKeyTapMs < 220) return;
+  if (now - lastKeyTapMs < 160) return;
   lastKeyTapMs = now;
   const input = $('nana-chat-input');
   if (!input) return;
@@ -701,7 +712,7 @@ export function renderSeniorKeyboardLayout() {
       const b = document.createElement('button');
       b.className = 'kb-letter-btn';
       b.textContent = l;
-      b.onpointerup = (ev) => window.typeSeniorKey(l, ev);
+      b.onpointerdown = (ev) => window.typeSeniorKey(l, ev);
       r.appendChild(b);
     });
     return r;
@@ -714,7 +725,7 @@ export function renderSeniorKeyboardLayout() {
   del.className = 'kb-letter-btn';
   del.style.cssText = `background:#7f1d1d;color:#fff;grid-column:span ${layout === 'abcdef' ? 3 : 2};border-color:#f87171;`;
   del.textContent = '⌫ Delete';
-  del.onpointerup = (ev) => window.typeSeniorKey('BACKSPACE', ev);
+  del.onpointerdown = (ev) => window.typeSeniorKey('BACKSPACE', ev);
   r3.appendChild(del);
   container.appendChild(r3);
   renderWordSuggestionsBar();
@@ -930,24 +941,26 @@ function autoCorrectLastWordInString(str, capitalizeFirst = true) {
 
 window.typeSeniorKey = (char, ev) => {
   if (ev) {
+    if (ev.isPrimary === false) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
     ev.preventDefault();
     ev.stopPropagation();
-    if (ev.isPrimary === false) return;
   }
 
   const now = Date.now();
   const isEmoji = ['💋','❤️','☘️','👍','😘'].includes(char);
-  const guardMs = Math.max(450, Number(settings.keyGuardMs ?? 450));
+  const cfgGuard = Math.max(0, Number(settings.keyGuardMs ?? 350));
   const sameKey = (char === lastKeyChar);
   const timeSinceLastTap = now - lastKeyTapMs;
 
-  // 1. Emoji Knuckle Guard: Ignore accidental emoji brushes within 550ms of typing a letter
-  if (isEmoji && (now - lastLetterTapMs < 550)) return;
+  // 1. Emoji Knuckle Guard: Ignore accidental emoji brushes within 300ms of typing a letter
+  if (isEmoji && (now - lastLetterTapMs < 300)) return;
 
-  // 2. Global Cooldown: 280ms between different keys; 550ms minimum on same key
+  // 2. Cooldown respects configured keyGuardMs without slowing normal multi-key typing
+  const sameKeyGap = cfgGuard > 0 ? Math.max(250, cfgGuard) : 90;
   const minGap = char === 'BACKSPACE'
-    ? (sameKey ? 220 : 100)
-    : (sameKey ? Math.max(guardMs, 550) : 280);
+    ? (sameKey ? 180 : 80)
+    : (sameKey ? sameKeyGap : 130);
   if (timeSinceLastTap < minGap) return;
 
   const input = $('nana-chat-input');
@@ -1020,7 +1033,20 @@ window.typeSeniorKey = (char, ev) => {
   syncChatInputDisplay();
 };
 
-window.kbHideTapped = () => { if (Date.now() - lastKeyTapMs >= 350) window.closeSeniorKeyboard(true); };
+let lastKbHideHandledAt = 0;
+window.kbHideTapped = (ev) => {
+  if (ev) {
+    if (ev.isPrimary === false) return;
+    if (ev.type === 'pointerdown' && ev.pointerType === 'mouse' && ev.button !== 0) return;
+    if (ev.cancelable) ev.preventDefault();
+    ev.stopPropagation?.();
+  }
+  const now = Date.now();
+  if (now - lastKbHideHandledAt < 500) return;
+  if (now - lastKeyTapMs < 180) return;
+  lastKbHideHandledAt = now;
+  window.closeSeniorKeyboard(true);
+};
 
 window.submitTypedNanaMessage = async () => {
   if (role === 'family') {
@@ -1038,7 +1064,7 @@ window.submitTypedNanaMessage = async () => {
     return;
   }
   const input = $('nana-chat-input');
-  if (!input || (Date.now() - lastKeyTapMs < 350) || !input.value.trim()) return;
+  if (!input || (Date.now() - lastKeyTapMs < 180) || !input.value.trim()) return;
   if (Date.now() - lastChatSendMs < 4000) {
     const st = $('tg-send-status');
     if (st) { st.style.color = "#ffff00"; st.innerText = "⏳ One moment, then tap Send again"; }
@@ -1060,6 +1086,10 @@ window.submitTypedNanaMessage = async () => {
   await window.sendNanaChatMessage(text);
 };
 
+document.querySelectorAll('#bulletin-modal .tg-send-btn').forEach(btn => {
+  NanaCore.bindFeatherTap(btn, () => window.submitTypedNanaMessage(), { instant: true });
+});
+
 if (role === 'family') {
   const nativeInp = $('family-chat-native-input');
   const syncFamilySendBtn = () => {
@@ -1078,6 +1108,10 @@ if (role === 'family') {
     }
   });
 } else {
+  const chatDisplay = $('nana-chat-display');
+  if (chatDisplay) {
+    NanaCore.bindFeatherTap(chatDisplay, () => window.openSeniorKeyboard(), { instant: true });
+  }
   syncChatInputDisplay();
 }
 
@@ -1370,7 +1404,8 @@ onValue(query(refs.bulletin, limitToLast(40)), snap => {
 });
 
 // --- 5. TWO-WAY VOICE MESSAGING (LISTEN WITH -5s RESUME + SINGLE-TOUCH SPEAK NOW) ---
-const VOICE_TAP_GUARD_MS = 1500;
+const VOICE_PLAY_GUARD_MS = 650;
+const VOICE_REC_GUARD_MS = 900;
 let lastVoiceTapAt = 0;
 let activeVoiceMsgKey = null;
 let activeVoiceAudio = null;
@@ -1396,9 +1431,9 @@ function findVoiceCardEl(msgKey) {
 function bindVoiceCardHandlers(rootEl, msgKey) {
   if (!rootEl) return;
   const playBtn = rootEl.querySelector('[data-voice-action="toggle"]');
-  if (playBtn) playBtn.onclick = () => window.toggleChatVoiceMessage(msgKey);
+  if (playBtn) NanaCore.bindFeatherTap(playBtn, () => window.toggleChatVoiceMessage(msgKey), { instant: false, maxMovePx: 32 });
   const restartBtn = rootEl.querySelector('[data-voice-action="restart"]');
-  if (restartBtn) restartBtn.onclick = () => window.restartChatVoiceMessage(msgKey);
+  if (restartBtn) NanaCore.bindFeatherTap(restartBtn, () => window.restartChatVoiceMessage(msgKey), { instant: false, maxMovePx: 32 });
 }
 
 function buildVoiceMessageCardHtml(msgKey, item) {
@@ -1489,7 +1524,7 @@ async function markVoiceListenedByNana(msgKey) {
 window.toggleChatVoiceMessage = async (msgKey) => {
   if (settings.voiceMessagingEnabled === false) return;
   const now = Date.now();
-  if (now - lastVoiceTapAt < VOICE_TAP_GUARD_MS) return; // Shaky-finger debounce
+  if (now - lastVoiceTapAt < VOICE_PLAY_GUARD_MS) return; // Shaky-finger debounce
   lastVoiceTapAt = now;
 
   const item = state.bulletinSnap[msgKey];
@@ -1570,7 +1605,7 @@ window.toggleChatVoiceMessage = async (msgKey) => {
 
 window.restartChatVoiceMessage = async (msgKey) => {
   const now = Date.now();
-  if (now - lastVoiceTapAt < VOICE_TAP_GUARD_MS) return;
+  if (now - lastVoiceTapAt < VOICE_PLAY_GUARD_MS) return;
   lastVoiceTapAt = now;
   voicePausedPositions.delete(msgKey);
   if (activeVoiceMsgKey === msgKey && activeVoiceAudio) {
@@ -1968,24 +2003,24 @@ function ensureVoiceRecordOverlay() {
   `;
   document.body.appendChild(ov);
 
-  $('nana-rec-done-btn').onclick = () => {
-    if (Date.now() - recStartedAtMs < VOICE_TAP_GUARD_MS) return;
+  NanaCore.bindFeatherTap($('nana-rec-done-btn'), () => {
+    if (Date.now() - recStartedAtMs < VOICE_REC_GUARD_MS) return;
     recManualDone = true;
     if (activeRecorder && activeRecorder.state === 'recording') {
       try { activeRecorder.stop(); } catch (_) { cancelNanaVoiceRecording(true); }
     } else {
       cancelNanaVoiceRecording(true);
     }
-  };
-  $('nana-rec-more-btn').onclick = () => {
+  }, { instant: true });
+  NanaCore.bindFeatherTap($('nana-rec-more-btn'), () => {
     recDeadlineMs += 15000;
     if (recDeadlineMs > recHardDeadlineMs) recHardDeadlineMs = recDeadlineMs;
     recLastSpeechAtMs = Date.now();
-  };
-  $('nana-rec-cancel-btn').onclick = () => {
-    if (Date.now() - recStartedAtMs < VOICE_TAP_GUARD_MS) return;
+  }, { instant: true });
+  NanaCore.bindFeatherTap($('nana-rec-cancel-btn'), () => {
+    if (Date.now() - recStartedAtMs < VOICE_REC_GUARD_MS) return;
     cancelNanaVoiceRecording(false);
-  };
+  }, { instant: true });
   return ov;
 }
 
@@ -2106,7 +2141,7 @@ window.startNanaVoiceRecording = async () => {
   setTimeout(() => {
     if (doneBtn) doneBtn.disabled = false;
     if (cancelBtn) cancelBtn.disabled = false;
-  }, VOICE_TAP_GUARD_MS);
+  }, VOICE_REC_GUARD_MS);
 
   recorder.ondataavailable = (e) => {
     if (e.data && e.data.size > 0) activeRecChunks.push(e.data);
@@ -2461,6 +2496,8 @@ window.startNanaVoiceRecording = async () => {
   }, 500);
 };
 
+let chooserOpenedAtMs = 0;
+
 function ensureReplyChooserOverlay() {
   if ($('nana-reply-chooser-overlay')) return $('nana-reply-chooser-overlay');
   const ov = document.createElement('div');
@@ -2481,21 +2518,25 @@ function ensureReplyChooserOverlay() {
   `;
   document.body.appendChild(ov);
 
-  $('nana-chooser-speak-btn').onclick = () => {
+  NanaCore.bindFeatherTap($('nana-chooser-speak-btn'), () => {
+    if (Date.now() - chooserOpenedAtMs < 260) return;
     window.closeReplyChooser();
     window.startNanaVoiceRecording();
-  };
-  $('nana-chooser-type-btn').onclick = () => {
+  }, { instant: true });
+  NanaCore.bindFeatherTap($('nana-chooser-type-btn'), () => {
+    if (Date.now() - chooserOpenedAtMs < 260) return;
     window.openActualSeniorKeyboard();
-  };
-  $('nana-chooser-back-btn').onclick = () => {
+  }, { instant: true });
+  NanaCore.bindFeatherTap($('nana-chooser-back-btn'), () => {
+    if (Date.now() - chooserOpenedAtMs < 260) return;
     window.closeReplyChooser();
-  };
+  }, { instant: true });
   return ov;
 }
 
 window.openReplyChooser = () => {
   if (role !== 'nana' || settings.voiceMessagingEnabled === false) return;
+  chooserOpenedAtMs = Date.now();
   const ov = ensureReplyChooserOverlay();
   ov.style.display = 'flex';
   window.wakeScreenAndResetDimTimer?.();

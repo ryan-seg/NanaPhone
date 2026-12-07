@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.6";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.6";
+} from "./nana-core.js?v=2.9.13";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.13";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -343,49 +343,20 @@ hooks.onSettingsChanged.push(() => {
   });
 });
 
-// Protect Care Home Staff button from accidental corner brushes (requires 2s press-and-hold)
-(() => {
-  const staffBtn = $('nana-corner-staff-btn');
-  if (!staffBtn) return;
-  let holdTimer = null;
-  const cancelHold = () => {
-    if (holdTimer) {
-      clearTimeout(holdTimer);
-      holdTimer = null;
-    }
-    staffBtn.classList.remove('is-holding');
-  };
-  staffBtn.addEventListener('pointerdown', (e) => {
-    if (e.button && e.button !== 0) return;
-    cancelHold();
-    // Force reflow so the 2s CSS fill animation restarts cleanly on every hold
-    void staffBtn.offsetWidth;
-    staffBtn.classList.add('is-holding');
-    holdTimer = setTimeout(() => {
-      holdTimer = null;
-      staffBtn.classList.remove('is-holding');
-      window.openCareHomeStaffGate?.();
-    }, 2000);
-  });
-  ['pointerup', 'pointercancel', 'pointerleave'].forEach(evt => {
-    staffBtn.addEventListener(evt, cancelHold);
-  });
-})();
-
 let lastContactsRenderSig = null;
 export function renderContacts(connectedList = []) {
   const grid = $('family-grid');
   if (!grid) return;
   const connected = CONFIG.familyMembers.filter(m => connectedList.includes(m.id));
   const available = connected.filter(m => !isHiddenFromNana(m.id));
-  // Slot 1 is Patience (Spider Solitaire); remaining 7 slots show the 7 most recent family callers
+  // Show the 8 most recently called family contacts on Nana's home grid
   const display = [...available]
     .map((m, idx) => ({ m, idx, lastTs: getLastCalledTimestamp(m.id) }))
     .sort((a, b) => (b.lastTs - a.lastTs) || (a.idx - b.idx))
-    .slice(0, 7)
+    .slice(0, 8)
     .map(x => x.m);
 
-  const sig = 'patience|' + (display.length
+  const sig = 'contacts8|' + (display.length
     ? display.map(m => `${m.id}:${m.name}:${m.photo?.length || 0}:${Number(state.missedCallsByMember[m.id]?.count) || 0}`).join('|')
     : `empty:${connected.length}`);
   if (sig === lastContactsRenderSig && grid.children.length > 0) return;
@@ -393,16 +364,9 @@ export function renderContacts(connectedList = []) {
 
   grid.innerHTML = "";
 
-  // Slot 1: Patience (Spider Solitaire) tile
-  const patienceCard = document.createElement('div');
-  patienceCard.className = 'family-card patience-card';
-  patienceCard.innerHTML = `<div class="patience-logo-wrap">${PATIENCE_TILE_SVG}</div><div class="contact-nameplate">Patience</div>`;
-  patienceCard.onclick = () => window.switchNanaMainTab('patience');
-  grid.appendChild(patienceCard);
-
   if (!display.length) {
     const emptyNote = document.createElement('div');
-    emptyNote.style.cssText = 'grid-column:2/-1;grid-row:1/-1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--text-muted);font-size:1.6rem;font-weight:700;padding:20px;text-align:center;';
+    emptyNote.style.cssText = 'grid-column:1/-1;grid-row:1/-1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--text-muted);font-size:1.6rem;font-weight:700;padding:20px;text-align:center;';
     emptyNote.innerHTML = connected.length
       ? `😴 Nobody is available to call right now.<br>Try again later or play Patience!`
       : `<p>⏳ Waiting for family members to connect Telegram...</p><button class="tone-btn" style="font-size:1.2rem;background:#0284c7;" onclick="syncConnectedFamilyFromTelegram()">🔄 Check Now</button>`;
@@ -431,7 +395,7 @@ export function renderContacts(connectedList = []) {
     plate.className = 'contact-nameplate';
     plate.textContent = m.name;
     card.append(photoWrap, plate);
-    card.onclick = () => window.openCallConfirmation(m);
+    NanaCore.bindFeatherTap(card, () => window.openCallConfirmation(m), { instant: false, maxMovePx: 36 });
     grid.appendChild(card);
   });
 }
@@ -1783,6 +1747,15 @@ if (role === 'family') {
   }, 10000);
   updateClock();
   window.wakeScreenAndResetDimTimer?.();
+
+  // Bind instant feather-touch (pointerdown) onto Nana's primary nav pills and confirmation buttons
+  document.querySelectorAll('.nav-pill-btn[onclick], #confirm-modal .confirm-btn, #nana-question-modal .q-giant-choice').forEach(btn => {
+    const orig = btn.onclick;
+    if (typeof orig !== 'function') return;
+    btn.onclick = null;
+    btn.removeAttribute('onclick');
+    NanaCore.bindFeatherTap(btn, (ev) => orig.call(btn, ev), { instant: true });
+  });
 }
 
 if (!document.querySelector('.screen.active')) {

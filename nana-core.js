@@ -1,7 +1,7 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.6";
+export const APP_VERSION = "2.9.13";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast };
@@ -428,6 +428,88 @@ window.speakNote = (txt) => {
   }
 };
 
+export function bindFeatherTap(el, handler, options = {}) {
+  if (!el || typeof handler !== 'function') return () => {};
+  el._featherCleanup?.();
+
+  const {
+    instant = false,
+    maxMovePx = 32,
+    preventDefault = true,
+    flash = true
+  } = options;
+
+  let start = null;
+  let flashTimer = null;
+
+  const trigger = (ev) => {
+    if (el.disabled) return;
+    el._featherHandledAt = Date.now();
+    if (flash) {
+      el.classList.add('feather-tap-flash');
+      clearTimeout(flashTimer);
+      flashTimer = setTimeout(() => el.classList.remove('feather-tap-flash'), 160);
+    }
+    handler(ev);
+  };
+
+  const onPointerDown = (ev) => {
+    if (el.disabled) return;
+    if (ev.isPrimary === false) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    if (instant) {
+      if (preventDefault && ev.cancelable) ev.preventDefault();
+      trigger(ev);
+    } else {
+      start = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
+    }
+  };
+
+  const onPointerUp = (ev) => {
+    if (instant || !start || ev.pointerId !== start.id) return;
+    const dist = Math.hypot(ev.clientX - start.x, ev.clientY - start.y);
+    start = null;
+    if (el.disabled || dist > maxMovePx) return;
+    if (preventDefault && ev.cancelable) ev.preventDefault();
+    trigger(ev);
+  };
+
+  const onPointerCancel = (ev) => {
+    if (start && ev.pointerId === start.id) start = null;
+  };
+
+  const onClick = (ev) => {
+    if (el.disabled) return;
+    if (Date.now() - (el._featherHandledAt || 0) < 600) {
+      ev?.preventDefault?.();
+      return;
+    }
+    trigger(ev);
+  };
+
+  el.addEventListener('pointerdown', onPointerDown);
+  if (!instant) {
+    el.addEventListener('pointerup', onPointerUp);
+    el.addEventListener('pointercancel', onPointerCancel);
+  }
+  el.addEventListener('click', onClick);
+
+  const cleanup = () => {
+    clearTimeout(flashTimer);
+    el.classList.remove('feather-tap-flash');
+    el.removeEventListener('pointerdown', onPointerDown);
+    if (!instant) {
+      el.removeEventListener('pointerup', onPointerUp);
+      el.removeEventListener('pointercancel', onPointerCancel);
+    }
+    el.removeEventListener('click', onClick);
+    if (el._featherCleanup === cleanup) el._featherCleanup = null;
+  };
+
+  el._featherCleanup = cleanup;
+  return cleanup;
+}
+
 export const NanaCore = {
   APP_VERSION, CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
   GOOGLE_SCRIPT_URL: CONFIG.googleScriptUrl,
@@ -436,7 +518,7 @@ export const NanaCore = {
   FAMILY_NAMES, senderName: activeFamilyMember.name,
   basePath, db, refs, settings, state, hooks, audioCtx,
   showScreen, speakMsg, isBatteryVoiceCurrentlyMuted, isLowPowerMode, isVideoBlockedByLowPower, askNana,
-  makeFallbackAvatarUrl,
+  makeFallbackAvatarUrl, bindFeatherTap,
   isNanaVideoActivelyPlaying: () => false,
   isChatVideoActivelyPlaying: () => false,
   getCurrentQueueItem: () => null
