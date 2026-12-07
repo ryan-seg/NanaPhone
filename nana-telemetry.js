@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.15";
+} from "./nana-core.js?v=2.9.16";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -2072,6 +2072,7 @@ if (role === 'nana') {
 
     if (action === 'go_home') {
       window.closeSeniorKeyboard?.(false);
+      window.closeChatPhotoBrowser?.();
       window.closeReplyChooser?.();
       window.dismissCallConfirm?.();
       if ($('nana-question-modal')) $('nana-question-modal').style.display = 'none';
@@ -2081,6 +2082,7 @@ if (role === 'nana') {
       window.dismissNanaScreensaver?.();
     } else if (action === 'close_popups') {
       window.closeSeniorKeyboard?.(true);
+      window.closeChatPhotoBrowser?.();
       window.closeReplyChooser?.();
       window.dismissCallConfirm?.();
       if ($('nana-question-modal')) $('nana-question-modal').style.display = 'none';

@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.15";
+} from "./nana-core.js?v=2.9.16";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -778,6 +778,7 @@ window.openFamilyBulletin = () => {
   if ($('senior-onscreen-keyboard')) $('senior-onscreen-keyboard').style.display = 'none';
   renderBulletinFeed(true);
   syncChatInputDisplay();
+  refreshBulletinPhotoHistoryIfNeeded(false);
   window.wakeScreenAndResetDimTimer?.();
   NanaCore.recordTouchActivity?.("Opened Family Chat");
   hooks.broadcastScreen?.();
@@ -788,6 +789,7 @@ window.closeFamilyBulletin = () => {
   pauseActiveChatVoiceMessage?.();
   cancelNanaVoiceRecording?.(true);
   window.closeChatVideoOverlay?.();
+  window.closeChatPhotoBrowser?.();
   window.closeReplyChooser?.();
   $('bulletin-modal').style.display = 'none';
   window.closeSeniorKeyboard(false);
@@ -3192,6 +3194,7 @@ function refreshBulletinPhotoHistoryIfNeeded(force = false) {
       if (state.isPhotoScreensaverActive) {
         syncActiveScreensaverWithBulletin(false);
       }
+      syncChatPhotoBrowserOnHistoryUpdate?.();
     },
     () => { deepPhotoFetchInFlight = false; },
     { onlyOnce: true }
@@ -3753,3 +3756,203 @@ hooks.updateScreensaverBrightness = () => {
     NanaCore.applyScreenBrightness?.(getEffectiveScreensaverBrightness(), true);
   }
 };
+
+// --- 8. FAMILY CHAT 50-PHOTO BROWSER (WITH 60s INACTIVITY AUTO-CLOSE) ---
+const PHOTO_BROWSER_IDLE_MS = 60000;
+let photoBrowserPhotos = [];
+let photoBrowserIdx = 0;
+let photoBrowserIdleTimer = null;
+
+function resetPhotoBrowserIdleTimer() {
+  clearTimeout(photoBrowserIdleTimer);
+  photoBrowserIdleTimer = null;
+  const ov = $('chat-photo-browser-overlay');
+  if (!ov || ov.style.display !== 'flex') return;
+  window.wakeScreenAndResetDimTimer?.();
+  photoBrowserIdleTimer = setTimeout(() => {
+    window.closeChatPhotoBrowser?.();
+  }, PHOTO_BROWSER_IDLE_MS);
+}
+
+function renderChatPhotoBrowserSlide() {
+  const ov = $('chat-photo-browser-overlay');
+  if (!ov || ov.style.display !== 'flex') return;
+  const counterEl = $('cpb-counter');
+  const subEl = $('cpb-sub');
+  const imgEl = $('cpb-img');
+  const capEl = $('cpb-caption');
+  const prevBtn = $('cpb-prev-btn');
+  const nextBtn = $('cpb-next-btn');
+  if (!counterEl || !subEl || !imgEl || !capEl || !prevBtn || !nextBtn) return;
+
+  if (!photoBrowserPhotos.length) {
+    counterEl.textContent = '🖼️ Family Photos';
+    subEl.textContent = 'No photos sent in Family Chat yet';
+    imgEl.style.display = 'none';
+    imgEl.removeAttribute('src');
+    capEl.textContent = 'When family members send photos, the last 50 will appear here.';
+    capEl.style.display = 'block';
+    prevBtn.disabled = true;
+    nextBtn.disabled = true;
+    return;
+  }
+
+  photoBrowserIdx = Math.max(0, Math.min(photoBrowserIdx, photoBrowserPhotos.length - 1));
+  const item = photoBrowserPhotos[photoBrowserIdx];
+  const isNewest = photoBrowserIdx === 0;
+  counterEl.textContent = `🖼️ Photo ${photoBrowserIdx + 1} of ${photoBrowserPhotos.length}${isNewest ? ' (Newest)' : ''}`;
+
+  const sender = String(item.author || 'Family').trim();
+  let dateLabel = '';
+  if (item.timestamp) {
+    try {
+      const d = new Date(Number(item.timestamp));
+      dateLabel = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' • ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch (_) {}
+  }
+  subEl.textContent = dateLabel ? `From ${sender} • ${dateLabel}` : `From ${sender}`;
+
+  const cleanCap = String(item.text || '').replace(/^📷\s*Photo$/i, '').trim();
+  if (cleanCap) {
+    capEl.textContent = cleanCap;
+    capEl.style.display = 'block';
+  } else {
+    capEl.textContent = '';
+    capEl.style.display = 'none';
+  }
+
+  prevBtn.disabled = (photoBrowserIdx <= 0);
+  nextBtn.disabled = (photoBrowserIdx >= photoBrowserPhotos.length - 1);
+
+  imgEl.style.display = 'block';
+  delete imgEl.dataset.cpbRetried;
+  const direct = resolveChatPhotoUrl(item);
+  const legacyFid = item.fileId || item.photoFileId || item.telegramFileId;
+  imgEl.onerror = () => {
+    if (legacyFid && !imgEl.dataset.cpbRetried) {
+      imgEl.dataset.cpbRetried = '1';
+      loadLegacyPhotoIntoImg(legacyFid, imgEl);
+    }
+  };
+  if (direct) {
+    imgEl.src = direct;
+  } else if (legacyFid) {
+    imgEl.removeAttribute('src');
+    loadLegacyPhotoIntoImg(legacyFid, imgEl);
+  } else {
+    imgEl.removeAttribute('src');
+  }
+}
+
+function syncChatPhotoBrowserOnHistoryUpdate() {
+  const ov = $('chat-photo-browser-overlay');
+  if (!ov || ov.style.display !== 'flex') return;
+  const curKey = photoBrowserPhotos[photoBrowserIdx]?.key;
+  const fresh = getAllBulletinPhotos().slice(0, 50);
+  photoBrowserPhotos = fresh;
+  if (curKey) {
+    const found = fresh.findIndex(p => p.key === curKey);
+    if (found >= 0) photoBrowserIdx = found;
+  }
+  renderChatPhotoBrowserSlide();
+}
+
+function ensureChatPhotoBrowserOverlay() {
+  let ov = $('chat-photo-browser-overlay');
+  if (ov) return ov;
+  ov = document.createElement('div');
+  ov.id = 'chat-photo-browser-overlay';
+  ov.setAttribute('oncontextmenu', 'return false;');
+  ov.innerHTML = `
+    <div class="cpb-header">
+      <div class="cpb-meta">
+        <div id="cpb-counter" class="cpb-counter">🖼️ Photo 1 of 1</div>
+        <div id="cpb-sub" class="cpb-sub">From Family</div>
+      </div>
+      <button type="button" id="cpb-close-btn" class="cpb-close-btn">✖ Close</button>
+    </div>
+    <div id="cpb-stage" class="cpb-stage">
+      <img id="cpb-img" class="cpb-img" alt="Family Chat Photo" referrerpolicy="no-referrer" />
+      <div id="cpb-caption" class="cpb-caption" style="display:none;"></div>
+    </div>
+    <div class="cpb-nav-row">
+      <button type="button" id="cpb-prev-btn" class="cpb-nav-btn">⬅️ Newer</button>
+      <button type="button" id="cpb-next-btn" class="cpb-nav-btn">Older ➡️</button>
+    </div>
+  `;
+  document.body.appendChild(ov);
+
+  ov.addEventListener('pointerdown', () => resetPhotoBrowserIdleTimer(), { passive: true });
+
+  NanaCore.bindFeatherTap($('cpb-close-btn'), () => {
+    window.closeChatPhotoBrowser();
+  }, { instant: true });
+
+  NanaCore.bindFeatherTap($('cpb-prev-btn'), () => {
+    resetPhotoBrowserIdleTimer();
+    if (photoBrowserIdx > 0) {
+      photoBrowserIdx -= 1;
+      renderChatPhotoBrowserSlide();
+    }
+  }, { instant: true });
+
+  NanaCore.bindFeatherTap($('cpb-next-btn'), () => {
+    resetPhotoBrowserIdleTimer();
+    if (photoBrowserIdx < photoBrowserPhotos.length - 1) {
+      photoBrowserIdx += 1;
+      renderChatPhotoBrowserSlide();
+    }
+  }, { instant: true });
+
+  // Horizontal swipe support on the photo stage
+  const stage = $('cpb-stage');
+  let swipeStart = null;
+  stage?.addEventListener('pointerdown', (ev) => {
+    if (ev.isPrimary === false) return;
+    swipeStart = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
+  }, { passive: true });
+  stage?.addEventListener('pointerup', (ev) => {
+    if (!swipeStart || ev.pointerId !== swipeStart.id) return;
+    const dx = ev.clientX - swipeStart.x;
+    const dy = ev.clientY - swipeStart.y;
+    swipeStart = null;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      resetPhotoBrowserIdleTimer();
+      if (dx < 0 && photoBrowserIdx < photoBrowserPhotos.length - 1) {
+        photoBrowserIdx += 1;
+        renderChatPhotoBrowserSlide();
+      } else if (dx > 0 && photoBrowserIdx > 0) {
+        photoBrowserIdx -= 1;
+        renderChatPhotoBrowserSlide();
+      }
+    }
+  }, { passive: true });
+  stage?.addEventListener('pointercancel', () => { swipeStart = null; }, { passive: true });
+
+  return ov;
+}
+
+window.openChatPhotoBrowser = () => {
+  refreshBulletinPhotoHistoryIfNeeded(false);
+  photoBrowserPhotos = getAllBulletinPhotos().slice(0, 50);
+  photoBrowserIdx = 0;
+  const ov = ensureChatPhotoBrowserOverlay();
+  ov.style.display = 'flex';
+  renderChatPhotoBrowserSlide();
+  resetPhotoBrowserIdleTimer();
+};
+
+window.closeChatPhotoBrowser = () => {
+  clearTimeout(photoBrowserIdleTimer);
+  photoBrowserIdleTimer = null;
+  const ov = $('chat-photo-browser-overlay');
+  if (ov) ov.style.display = 'none';
+  window.wakeScreenAndResetDimTimer?.();
+};
+
+const openPhotoBrowserBtn = $('nana-open-photo-browser-btn');
+if (openPhotoBrowserBtn) {
+  openPhotoBrowserBtn.onclick = null;
+  openPhotoBrowserBtn.removeAttribute('onclick');
+  NanaCore.bindFeatherTap(openPhotoBrowserBtn, () => window.openChatPhotoBrowser(), { instant: true });
+}

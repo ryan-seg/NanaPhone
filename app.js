@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.15";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.15";
+} from "./nana-core.js?v=2.9.16";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.16";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -1552,6 +1552,7 @@ onValue(refs.callState, snap => {
     if ($('end-call-confirm-modal')) $('end-call-confirm-modal').style.display = 'none';
   } else if (isActiveNanaTab || isActiveFamilyTab) {
     $('bulletin-modal').style.display = 'none';
+    window.closeChatPhotoBrowser?.();
     if ($('nana-question-modal')) $('nana-question-modal').style.display = 'none';
     if ($('care-home-staff-modal')) window.closeCareHomeStaffModal?.(false);
     window.closeSeniorKeyboard?.(false);
