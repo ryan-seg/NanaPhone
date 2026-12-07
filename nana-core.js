@@ -1,7 +1,7 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.13";
+export const APP_VERSION = "2.9.14";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast };
@@ -253,6 +253,7 @@ export const refs = {
   reloadCmd:        ref(db, `${basePath}/commands/reloadAt`),
   reloadNanaCmd:    ref(db, `${basePath}/commands/reloadNanaAt`),
   reloadFamilyCmd:  ref(db, `${basePath}/commands/reloadFamilyAt`),
+  apkUpdateCmd:     ref(db, `${basePath}/commands/apkUpdate`),
   connectedInfo:    ref(db, `.info/connected`)
 };
 

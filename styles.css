@@ -1,5 +1,5 @@
 :root {
-  --nana-styles-version: "2.9.13";
+  --nana-styles-version: "2.9.14";
   --bg-main: #090d16; --bg-panel: #17212b; --bg-card: #1e293b; --bg-nameplate: #0f172a;
   --text-main: #ffffff; --text-accent: #fef08a; --text-muted: #cbd5e1;
   --border-main: #94a3b8; --border-accent: #facc15;
@@ -103,10 +103,10 @@ body.theme-black-cream .tg-send-btn { border-color: #000 !important; }
   animation: pulseMissed 1.4s infinite;
 }
 .gear-pill { font-size: 1.05rem; font-weight: 900; color: var(--text-main); background: var(--bg-card); padding: 8px 12px; border-radius: 12px; border: 2px solid var(--border-main); white-space: nowrap; cursor: pointer; }
-.staff-pill { position: relative; overflow: hidden; font-size: 1.05rem; font-weight: 900; color: #e2e8f0; background: #1e293b; padding: 8px 12px; border-radius: 12px; border: 2px solid #38bdf8; white-space: nowrap; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,0.45); flex-shrink: 0; user-select: none; -webkit-user-select: none; }
+.staff-pill { position: relative; z-index: 2; overflow: hidden; font-size: 1.05rem; font-weight: 900; color: #e2e8f0; background: #1e293b; padding: 8px 12px; border-radius: 12px; border: 2px solid #38bdf8; white-space: nowrap; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,0.45); flex-shrink: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
 .staff-pill::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: rgba(56, 189, 248, 0.42); pointer-events: none; transition: none; }
 .staff-pill.is-holding::after { width: 100%; transition: width 2s linear; }
-.staff-pill:active { transform: scale(0.95); background: #0284c7; color: #fff; }
+.staff-pill:active, .staff-pill.is-holding { transform: scale(0.95); background: #0284c7; color: #fff; }
 body.theme-black-cream .staff-pill { background: #e0f2fe; color: #000; border-color: #000; }
 
 /* Core Shared Action Buttons (.cancel-btn, .giant-btn, .tone-btn) */

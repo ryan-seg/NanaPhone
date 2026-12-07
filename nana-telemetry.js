@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.13";
+} from "./nana-core.js?v=2.9.14";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -379,29 +379,59 @@ function attachStaffHoldHandler(btn) {
   btn.dataset.holdWired = '1';
   btn.title = 'Hold for 2 seconds for Care Home Staff Controls';
   let holdTimer = null;
+  let activePointerId = null;
   const cancelHold = () => {
     if (holdTimer) {
       clearTimeout(holdTimer);
       holdTimer = null;
     }
+    if (activePointerId !== null) {
+      try {
+        if (btn.hasPointerCapture?.(activePointerId)) btn.releasePointerCapture(activePointerId);
+      } catch (_) {}
+      activePointerId = null;
+    }
     btn.classList.remove('is-holding');
   };
+  btn.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
   btn.addEventListener('pointerdown', (e) => {
     if (e.isPrimary === false) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.cancelable) e.preventDefault();
     e.stopPropagation();
     cancelHold();
+    activePointerId = e.pointerId;
+    try { btn.setPointerCapture?.(e.pointerId); } catch (_) {}
     // Force reflow so the 2s CSS fill animation restarts cleanly on every hold
     void btn.offsetWidth;
     btn.classList.add('is-holding');
     holdTimer = setTimeout(() => {
       holdTimer = null;
+      if (activePointerId !== null) {
+        try {
+          if (btn.hasPointerCapture?.(activePointerId)) btn.releasePointerCapture(activePointerId);
+        } catch (_) {}
+        activePointerId = null;
+      }
       btn.classList.remove('is-holding');
       window.openCareHomeStaffGate?.();
     }, 2000);
   });
-  ['pointerup', 'pointercancel', 'pointerleave'].forEach(evt => {
-    btn.addEventListener(evt, cancelHold);
+  ['pointerup', 'pointercancel'].forEach(evt => {
+    btn.addEventListener(evt, (e) => {
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      cancelHold();
+    });
+  });
+  btn.addEventListener('pointerleave', (e) => {
+    if (activePointerId !== null && e.pointerId !== activePointerId) return;
+    try {
+      if (btn.hasPointerCapture?.(e.pointerId)) return;
+    } catch (_) {}
+    cancelHold();
   });
 }
 
