@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.17";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.17";
+} from "./nana-core.js?v=2.9.18";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.18";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -1152,6 +1152,8 @@ function stopRingingUI() {
 }
 
 // --- 7. CALL SIGNALING, ACCIDENTAL END-CALL MODAL & SIGNAL-DIP JITTER GUARD ---
+let pendingOutboundCall = null;
+
 async function startCallFromNana(member) {
   if (!settings.callingEnabled || isHiddenFromNana(member.id)) return;
   unlockCallAudioImmediate();
@@ -1180,7 +1182,7 @@ async function startCallFromNana(member) {
       timestamp: Date.now()
     });
     touchMemberLastCallAt(member.id);
-    hooks.reportNanaRestlessnessEvent?.('call', member.name);
+    pendingOutboundCall = { targetName: member.name, startedAt: Date.now() };
   } catch (_) {
     state.currentState = 'idle';
     showScreen('grid-screen');
@@ -1190,6 +1192,11 @@ async function startCallFromNana(member) {
   clearTimeout(outboundTimeout);
   outboundTimeout = setTimeout(async () => {
     if (state.currentState === 'calling_family') {
+      const unanswered = pendingOutboundCall;
+      pendingOutboundCall = null;
+      if (unanswered) {
+        hooks.reportNanaRestlessnessEvent?.('call', unanswered.targetName);
+      }
       speakMsg(`Sorry, ${member.spokenName} could not answer right now.`);
       await executeEndCallCleanup();
     }
@@ -1574,32 +1581,43 @@ onValue(refs.callState, snap => {
 
   if (role === 'nana') {
     if (data.status === 'connected') {
+      pendingOutboundCall = null;
+      hooks.resetNanaRestlessnessCalls?.();
       if (!activeCallConnectedAtMs) {
         activeCallConnectedAtMs = Date.now();
         activeCallPartnerId = data.callerId === 'nana' ? data.targetId : data.callerId;
       }
-    } else if (data.status === 'idle' && activeCallConnectedAtMs) {
-      const endedAt = Date.now();
-      const durationSec = Math.round((endedAt - activeCallConnectedAtMs) / 1000);
-      const partnerId = activeCallPartnerId || 'family';
-      const startedAt = activeCallConnectedAtMs;
-      const wasMediaConnected = hadRemoteMediaInCurrentCall;
-      activeCallConnectedAtMs = null;
-      activeCallPartnerId = null;
-      hadRemoteMediaInCurrentCall = false;
-      if (wasMediaConnected && durationSec >= 15) {
-        const partnerName = FAMILY_NAMES[partnerId] || resolveMemberById(partnerId).name || 'Family';
-        if (partnerId && partnerId !== 'nana' && partnerId !== 'family') {
-          touchMemberLastCallAt(partnerId);
+    } else if (data.status === 'idle') {
+      if (pendingOutboundCall) {
+        const unanswered = pendingOutboundCall;
+        pendingOutboundCall = null;
+        if (data.declinedBy || (Date.now() - unanswered.startedAt >= 5000)) {
+          hooks.reportNanaRestlessnessEvent?.('call', unanswered.targetName);
         }
-        push(refs.callHistory, {
-          partnerId,
-          partnerName,
-          connected: true,
-          startedAt,
-          endedAt,
-          durationSec
-        }).catch(() => {});
+      }
+      if (activeCallConnectedAtMs) {
+        const endedAt = Date.now();
+        const durationSec = Math.round((endedAt - activeCallConnectedAtMs) / 1000);
+        const partnerId = activeCallPartnerId || 'family';
+        const startedAt = activeCallConnectedAtMs;
+        const wasMediaConnected = hadRemoteMediaInCurrentCall;
+        activeCallConnectedAtMs = null;
+        activeCallPartnerId = null;
+        hadRemoteMediaInCurrentCall = false;
+        if (wasMediaConnected && durationSec >= 15) {
+          const partnerName = FAMILY_NAMES[partnerId] || resolveMemberById(partnerId).name || 'Family';
+          if (partnerId && partnerId !== 'nana' && partnerId !== 'family') {
+            touchMemberLastCallAt(partnerId);
+          }
+          push(refs.callHistory, {
+            partnerId,
+            partnerName,
+            connected: true,
+            startedAt,
+            endedAt,
+            durationSec
+          }).catch(() => {});
+        }
       }
     }
 

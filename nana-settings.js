@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.17";
+} from "./nana-core.js?v=2.9.18";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -940,7 +940,7 @@ export function refreshSettingsUI() {
     e.style.color = calmOn ? '#fbbf24' : '#94a3b8';
   });
   const restOn = settings.restlessnessAlertsEnabled !== false;
-  const restWhen = settings.restlessnessEveningOnly !== false ? 'Evening' : 'Anytime';
+  const restWhen = settings.restlessnessEveningOnly === true ? 'Evening' : 'Anytime';
   const restThr = Number(settings.restlessnessThreshold ?? 3);
   const restWin = Number(settings.restlessnessWindowMin ?? 15);
   document.querySelectorAll('.lbl-restlessness-summary').forEach(e => {

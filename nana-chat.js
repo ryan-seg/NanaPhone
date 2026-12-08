@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.17";
+} from "./nana-core.js?v=2.9.18";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -1156,7 +1156,6 @@ window.sendNanaChatMessage = async (rawText) => {
     savedChatScrollTop = null;
     forceScrollBottomNextRender = true;
     await push(refs.bulletin, { author, fromNana: role === 'nana', text, timestamp: now, ...(role === 'nana' ? { readByNanaAt: now } : {}) });
-    if (role === 'nana') hooks.reportNanaRestlessnessEvent?.('chat');
     const res = await fetch(CONFIG.googleScriptUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -1662,6 +1661,8 @@ let recDeadlineMs = 0;
 let recHardDeadlineMs = 0;
 let recLastSpeechAtMs = 0;
 let recTotalSpeechMs = 0;
+let recPeakVoiceRms = 0;
+let recLastHeardUiMs = 0;
 let recVadAvailable = false;
 let recManualDone = false;
 let recCancelled = false;
@@ -2009,28 +2010,69 @@ function cancelNanaVoiceRecording(silent = false) {
   }
 }
 
+let voiceToastTimer = null;
+function showVoiceFeedbackToast(title, subtitle = '', tone = 'ok', durationMs = 3600) {
+  let toast = $('nana-voice-feedback-toast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'nana-voice-feedback-toast';
+    toast.style.cssText = 'display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10015;width:min(540px,90vw);padding:26px 24px;border-radius:26px;border:4px solid #fff;text-align:center;box-shadow:0 16px 42px rgba(0,0,0,0.85);pointer-events:none;';
+    document.body.appendChild(toast);
+  }
+  const bg = tone === 'warn' ? 'rgba(120,53,15,0.97)' : 'rgba(6,78,59,0.97)';
+  const borderCol = tone === 'warn' ? '#fde047' : '#4ade80';
+  toast.style.background = bg;
+  toast.style.borderColor = borderCol;
+  toast.innerHTML = `
+    <div style="font-size:clamp(1.65rem,4vw,2.2rem);font-weight:900;color:#fff;margin-bottom:${subtitle ? '8px' : '0'};">${esc(title)}</div>
+    ${subtitle ? `<div style="font-size:clamp(1.1rem,2.6vw,1.35rem);font-weight:800;color:#fef08a;">${esc(subtitle)}</div>` : ''}
+  `;
+  toast.style.display = 'block';
+  clearTimeout(voiceToastTimer);
+  voiceToastTimer = setTimeout(() => {
+    if ($('nana-voice-feedback-toast')) $('nana-voice-feedback-toast').style.display = 'none';
+  }, durationMs);
+}
+
+function setVoiceDoneButtonState(readyToSend) {
+  const doneBtn = $('nana-rec-done-btn');
+  if (!doneBtn) return;
+  doneBtn.dataset.voiceReady = readyToSend ? '1' : '0';
+  if (readyToSend) {
+    doneBtn.style.background = '#16a34a';
+    doneBtn.style.borderColor = '#ffffff';
+    doneBtn.style.color = '#ffffff';
+    doneBtn.textContent = '✅ FINISHED — SEND MESSAGE';
+  } else {
+    doneBtn.style.background = '#1e3a5f';
+    doneBtn.style.borderColor = '#7dd3fc';
+    doneBtn.style.color = '#e0f2fe';
+    doneBtn.textContent = '🗣️ Speak first, then tap here when finished';
+  }
+}
+
 function ensureVoiceRecordOverlay() {
   if ($('nana-voice-record-overlay')) return $('nana-voice-record-overlay');
   const ov = document.createElement('div');
   ov.id = 'nana-voice-record-overlay';
-  ov.style.cssText = 'display:none;position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,0.96);flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;';
+  ov.style.cssText = 'display:none;position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,0.97);flex-direction:column;align-items:center;justify-content:center;padding:24px 20px 44px 20px;text-align:center;';
   ov.innerHTML = `
-    <div style="font-size:clamp(2.4rem,6vw,3.8rem);font-weight:900;color:#4ade80;letter-spacing:2px;margin-bottom:10px;">🎙️ SPEAK NOW</div>
-    <div id="nana-rec-countdown" style="font-size:clamp(1.8rem,4.5vw,2.6rem);font-weight:900;color:#fef08a;margin-bottom:14px;">30s left</div>
-    <div style="width:min(520px,88vw);height:18px;background:#1e293b;border-radius:999px;overflow:hidden;border:2px solid #475569;margin-bottom:10px;">
-      <div id="nana-rec-progress" style="width:100%;height:100%;background:#22c55e;transition:width 0.25s linear;"></div>
-    </div>
-    <div style="width:min(520px,88vw);display:flex;align-items:center;gap:10px;margin-bottom:10px;">
-      <span id="nana-rec-mic-label" style="font-size:0.95rem;font-weight:800;color:#94a3b8;white-space:nowrap;min-width:118px;text-align:left;">🎤 Listening...</span>
-      <div style="flex:1;height:14px;background:#0f172a;border-radius:999px;overflow:hidden;border:2px solid #334155;">
-        <div id="nana-rec-mic-bar" style="width:8%;height:100%;background:#38bdf8;border-radius:999px;transition:width 0.08s linear, background-color 0.12s ease;"></div>
+    <div id="nana-rec-headline" style="font-size:clamp(2.2rem,5.5vw,3.5rem);font-weight:900;color:#fef08a;letter-spacing:1px;margin-bottom:8px;">🎙️ READY — SPEAK NOW</div>
+    <div id="nana-rec-countdown" style="font-size:clamp(1.25rem,3vw,1.65rem);font-weight:800;color:#cbd5e1;margin-bottom:14px;">Just talk normally to the tablet</div>
+    <div style="width:min(560px,90vw);background:#0f172a;border:3px solid #334155;border-radius:20px;padding:14px 16px;margin-bottom:14px;">
+      <div id="nana-rec-mic-label" style="font-size:clamp(1.25rem,3vw,1.6rem);font-weight:900;color:#7dd3fc;margin-bottom:10px;">💬 Waiting for your voice...</div>
+      <div style="width:100%;height:28px;background:#1e293b;border-radius:999px;overflow:hidden;border:2px solid #475569;">
+        <div id="nana-rec-mic-bar" style="width:8%;height:100%;background:#38bdf8;border-radius:999px;transition:width 0.09s linear, background-color 0.15s ease;"></div>
       </div>
     </div>
-    <div id="nana-rec-auto-status" style="font-size:1.1rem;font-weight:800;color:#bae6fd;min-height:1.5em;margin-bottom:18px;"></div>
-    <button type="button" id="nana-rec-done-btn" style="width:min(520px,90vw);padding:22px 18px;border-radius:18px;border:3px solid #fff;background:#16a34a;color:#fff;font-size:1.6rem;font-weight:900;margin-bottom:14px;cursor:pointer;">✅ DONE — SEND NOW</button>
-    <div style="display:flex;gap:12px;width:min(520px,90vw);">
-      <button type="button" id="nana-rec-more-btn" style="flex:1;padding:16px;border-radius:14px;border:2px solid #38bdf8;background:#0f172a;color:#bae6fd;font-size:1.25rem;font-weight:800;cursor:pointer;">➕ +15s</button>
-      <button type="button" id="nana-rec-cancel-btn" style="flex:1;padding:16px;border-radius:14px;border:2px solid #f87171;background:#7f1d1d;color:#fee2e2;font-size:1.25rem;font-weight:800;cursor:pointer;">🗑️ Cancel</button>
+    <div style="width:min(560px,90vw);height:10px;background:#1e293b;border-radius:999px;overflow:hidden;margin-bottom:12px;">
+      <div id="nana-rec-progress" style="width:100%;height:100%;background:#22c55e;transition:width 0.25s linear;"></div>
+    </div>
+    <div id="nana-rec-auto-status" style="font-size:clamp(1.1rem,2.7vw,1.35rem);font-weight:800;color:#bae6fd;min-height:1.6em;margin-bottom:18px;max-width:min(560px,90vw);">No need to hold any button — just speak clearly.</div>
+    <button type="button" id="nana-rec-done-btn" style="width:min(560px,90vw);padding:22px 18px;border-radius:20px;border:3px solid #7dd3fc;background:#1e3a5f;color:#e0f2fe;font-size:clamp(1.35rem,3.4vw,1.7rem);font-weight:900;margin-bottom:14px;cursor:pointer;">🗣️ Speak first, then tap here when finished</button>
+    <div style="display:flex;gap:12px;width:min(560px,90vw);">
+      <button type="button" id="nana-rec-more-btn" style="flex:1;padding:16px;border-radius:16px;border:2px solid #38bdf8;background:#0f172a;color:#bae6fd;font-size:1.25rem;font-weight:800;cursor:pointer;">➕ More Time (+15s)</button>
+      <button type="button" id="nana-rec-cancel-btn" style="flex:1;padding:16px;border-radius:16px;border:2px solid #f87171;background:#7f1d1d;color:#fee2e2;font-size:1.3rem;font-weight:900;cursor:pointer;">✖ Cancel — Don't Send</button>
     </div>
   `;
   document.body.appendChild(ov);
@@ -2039,6 +2081,22 @@ function ensureVoiceRecordOverlay() {
     const gap = Date.now() - recStartedAtMs;
     if (gap < VOICE_REC_GUARD_MS) {
       NanaCore.logUxFriction?.('guard_reject', 'voice_rec_done_guard', { gapMs: gap, minGapMs: VOICE_REC_GUARD_MS });
+      return;
+    }
+    // If Nana taps Done before speaking at all, gently prompt her to speak instead of sending an empty recording
+    if (recVadAvailable && (recTotalSpeechMs < 500 || recPeakVoiceRms < 0.022)) {
+      const autoStatusEl = $('nana-rec-auto-status');
+      const micLblEl = $('nana-rec-mic-label');
+      if (autoStatusEl) {
+        autoStatusEl.textContent = '💬 I haven’t heard your voice yet — just speak clearly to the tablet now!';
+        autoStatusEl.style.color = '#fef08a';
+      }
+      if (micLblEl) {
+        micLblEl.textContent = '🎤 Go ahead — I’m listening now!';
+        micLblEl.style.color = '#fef08a';
+      }
+      recDeadlineMs = Math.min(recHardDeadlineMs, Math.max(recDeadlineMs, Date.now() + 15000));
+      recLastSpeechAtMs = Date.now();
       return;
     }
     recManualDone = true;
@@ -2131,6 +2189,8 @@ window.startNanaVoiceRecording = async () => {
   recCancelled = false;
   recManualDone = false;
   recTotalSpeechMs = 0;
+  recPeakVoiceRms = 0;
+  recLastHeardUiMs = 0;
   recVadAvailable = false;
 
   let recorder;
@@ -2163,6 +2223,26 @@ window.startNanaVoiceRecording = async () => {
   ov.style.display = 'flex';
   const doneBtn = $('nana-rec-done-btn');
   const cancelBtn = $('nana-rec-cancel-btn');
+  const moreBtn = $('nana-rec-more-btn');
+  const headlineEl = $('nana-rec-headline');
+  const cdInitEl = $('nana-rec-countdown');
+  const micLblInitEl = $('nana-rec-mic-label');
+  const micBarInitEl = $('nana-rec-mic-bar');
+  if (headlineEl) {
+    headlineEl.textContent = '🎙️ READY — SPEAK NOW';
+    headlineEl.style.color = '#fef08a';
+  }
+  if (cdInitEl) cdInitEl.textContent = 'Just talk normally to the tablet';
+  if (micLblInitEl) {
+    micLblInitEl.textContent = '💬 Waiting for your voice...';
+    micLblInitEl.style.color = '#7dd3fc';
+  }
+  if (micBarInitEl) {
+    micBarInitEl.style.width = '8%';
+    micBarInitEl.style.backgroundColor = '#38bdf8';
+  }
+  if (moreBtn) moreBtn.style.display = autoExtendEnabled ? 'none' : 'block';
+  setVoiceDoneButtonState(false);
   if (doneBtn) doneBtn.disabled = true;
   if (cancelBtn) cancelBtn.disabled = true;
 
@@ -2199,12 +2279,14 @@ window.startNanaVoiceRecording = async () => {
     const blob = new Blob(activeRecChunks, { type: mimeType });
     activeRecChunks = [];
 
-    const noSpeechDetected = !recManualDone && recVadAvailable && noSpeechCancelMs > 0 && recTotalSpeechMs < 700;
+    // Block empty/silent voice notes even if Done was tapped manually
+    const noSpeechDetected = recVadAvailable && (recTotalSpeechMs < 550 || recPeakVoiceRms < 0.022);
     if (rawElapsedSec < 1.5 || blob.size < 1000 || noSpeechDetected) {
       if ($('tg-send-status')) {
-        $('tg-send-status').innerText = '🎙️ Didn’t catch that — tap to try again';
-        setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 4000);
+        $('tg-send-status').innerText = '🎙️ Didn’t hear your voice — nothing was sent';
+        setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 4500);
       }
+      showVoiceFeedbackToast('🎙️ I didn’t hear your voice', 'Nothing was sent — tap Speak to try again', 'warn', 4200);
       return;
     }
 
@@ -2295,7 +2377,6 @@ window.startNanaVoiceRecording = async () => {
         }),
         new Promise((_, reject) => setTimeout(() => reject(new Error('Firebase push timed out')), 10000))
       ]);
-      hooks.reportNanaRestlessnessEvent?.('chat');
 
       if (tempBubble) {
         const textNode = tempBubble.querySelector('.tg-text');
@@ -2307,6 +2388,7 @@ window.startNanaVoiceRecording = async () => {
         $('tg-send-status').innerText = '✅ Sent ✓';
         setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 3000);
       }
+      showVoiceFeedbackToast('✅ Voice Message Sent!', 'Your family can listen to it now', 'ok', 3000);
     } catch (err) {
       console.warn('Voice send failed:', err);
       tempBubble?.remove();
@@ -2314,6 +2396,7 @@ window.startNanaVoiceRecording = async () => {
         $('tg-send-status').innerText = '🎙️ Didn’t catch that — tap to try again';
         setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 5000);
       }
+      showVoiceFeedbackToast('⚠️ Could not send right now', 'Please tap Speak to try again', 'warn', 3800);
     }
   };
 
@@ -2337,15 +2420,20 @@ window.startNanaVoiceRecording = async () => {
   recLastSpeechAtMs = Date.now();
 
   if (autoStatusEl) {
+    delete autoStatusEl.dataset.phase;
     autoStatusEl.innerText = autoSilenceMs > 0
-      ? `🎙️ Start speaking — sends ${autoSilenceSec}s after you finish`
-      : 'Tap ✅ DONE — SEND NOW when finished';
+      ? 'No need to hold any button — just speak clearly. It sends when you pause.'
+      : 'No need to hold any button — tap Finished when you stop talking.';
     autoStatusEl.style.color = '#bae6fd';
   }
 
   let hasSpoken = false;
   let continuousTvNoise = false;
   const needVad = autoSilenceMs > 0 || autoExtendEnabled || noSpeechCancelMs > 0;
+
+  if (!needVad) {
+    setVoiceDoneButtonState(true);
+  }
 
   if (needVad) {
     try {
@@ -2390,18 +2478,6 @@ window.startNanaVoiceRecording = async () => {
         const now = Date.now();
         const elapsedMs = now - recStartedAtMs;
 
-        const micBarEl = $('nana-rec-mic-bar');
-        const micLblEl = $('nana-rec-mic-label');
-        if (micBarEl) {
-          const pct = Math.max(6, Math.min(100, Math.round(rms * 650)));
-          micBarEl.style.width = `${pct}%`;
-          micBarEl.style.backgroundColor = pct >= 22 ? '#4ade80' : '#38bdf8';
-        }
-        if (micLblEl) {
-          micLblEl.textContent = rms >= 0.025 ? '🎤 Hearing you!' : '🎤 Listening...';
-          micLblEl.style.color = rms >= 0.025 ? '#4ade80' : '#94a3b8';
-        }
-
         const calTarget = tvGuardMode === 'off' ? 5 : 8;
         if (calSamples < calTarget) {
           noiseFloor = Math.min(floorCap, calSamples === 0 ? rms : (noiseFloor * 0.7 + rms * 0.3));
@@ -2439,51 +2515,95 @@ window.startNanaVoiceRecording = async () => {
                               (tvGuardMode === 'strict' && dutyCycle > 0.82);
         }
 
-        if (elapsedMs >= 350 && rms >= speechThreshold) {
+        // Ignore first 450ms so the start chime never triggers speech detection
+        if (elapsedMs >= 450 && rms >= speechThreshold) {
+          if (rms > recPeakVoiceRms) recPeakVoiceRms = rms;
           speechStreak++;
           if (hasSpoken || speechStreak >= 2) {
             hasSpoken = true;
             recLastSpeechAtMs = now;
+            recLastHeardUiMs = now;
             recTotalSpeechMs += 100;
           }
         } else {
           speechStreak = 0;
         }
 
+        const voiceReadyNow = recTotalSpeechMs >= 500 && recPeakVoiceRms >= 0.022;
+        if (voiceReadyNow && $('nana-rec-done-btn')?.dataset.voiceReady !== '1') {
+          setVoiceDoneButtonState(true);
+        }
+
+        const micBarEl = $('nana-rec-mic-bar');
+        const micLblEl = $('nana-rec-mic-label');
+        const hlEl = $('nana-rec-headline');
+        const activelyHearing = (now - recLastHeardUiMs) < 1800 && hasSpoken;
+        if (micBarEl) {
+          const pct = Math.max(8, Math.min(100, Math.round(rms * 700)));
+          micBarEl.style.width = `${pct}%`;
+          micBarEl.style.backgroundColor = (pct >= 18 || activelyHearing) ? '#4ade80' : '#38bdf8';
+        }
+        if (micLblEl) {
+          if (activelyHearing) {
+            micLblEl.textContent = '✅ Yes! We can hear you loud & clear!';
+            micLblEl.style.color = '#4ade80';
+          } else if (hasSpoken) {
+            micLblEl.textContent = '🎤 Heard you! Keep talking or pause to send';
+            micLblEl.style.color = '#bbf7d0';
+          } else {
+            micLblEl.textContent = '💬 Waiting for your voice — just start speaking...';
+            micLblEl.style.color = '#7dd3fc';
+          }
+        }
+
         if (!hasSpoken && noSpeechCancelMs > 0 && elapsedMs >= noSpeechCancelMs) {
           cancelNanaVoiceRecording(true);
           if ($('tg-send-status')) {
-            $('tg-send-status').innerText = '🎙️ Didn’t hear anything — tap Speak to try again';
-            setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 3500);
+            $('tg-send-status').innerText = '🎙️ Didn’t hear your voice — nothing was sent';
+            setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 4000);
           }
+          showVoiceFeedbackToast('🎙️ I didn’t hear your voice', 'Nothing was sent — tap Speak to try again', 'warn', 4200);
           return;
         }
 
         if (hasSpoken && autoSilenceMs > 0) {
           const silentForMs = Math.max(0, now - recLastSpeechAtMs);
-          const calmNoticeThresholdMs = Math.max(2800, Math.round(autoSilenceMs * 0.65));
-          if (autoStatusEl) {
-            if (silentForMs >= calmNoticeThresholdMs) {
-              if (autoStatusEl.dataset.phase !== 'sending') {
-                autoStatusEl.dataset.phase = 'sending';
-                autoStatusEl.innerText = '⏳ Sending soon...';
-                autoStatusEl.style.color = '#fef08a';
-              }
-            } else if (autoStatusEl.dataset.phase !== 'listening') {
+          const calmNoticeThresholdMs = Math.max(2400, Math.round(autoSilenceMs * 0.55));
+          const secsLeft = Math.max(1, Math.ceil((autoSilenceMs - silentForMs) / 1000));
+          if (silentForMs >= calmNoticeThresholdMs) {
+            if (hlEl) {
+              hlEl.textContent = '⏳ SENDING YOUR MESSAGE...';
+              hlEl.style.color = '#fef08a';
+            }
+            if (autoStatusEl) {
+              autoStatusEl.dataset.phase = 'sending';
+              autoStatusEl.innerText = `⏳ Sending automatically in ${secsLeft}s... (keep talking to say more)`;
+              autoStatusEl.style.color = '#fef08a';
+            }
+          } else {
+            if (hlEl) {
+              hlEl.textContent = '✅ I CAN HEAR YOU!';
+              hlEl.style.color = '#4ade80';
+            }
+            if (autoStatusEl && autoStatusEl.dataset.phase !== 'listening') {
               autoStatusEl.dataset.phase = 'listening';
-              autoStatusEl.innerText = '🗣️ Listening — speak naturally';
+              autoStatusEl.innerText = 'Keep talking — it will send automatically when you finish.';
               autoStatusEl.style.color = '#bbf7d0';
             }
           }
           if (silentForMs >= autoSilenceMs && recorder?.state === 'recording') {
             try { recorder.stop(); } catch (_) { cancelNanaVoiceRecording(true); }
           }
+        } else if (hasSpoken && hlEl) {
+          hlEl.textContent = '✅ I CAN HEAR YOU!';
+          hlEl.style.color = '#4ade80';
         }
       }, 100);
     } catch (vadErr) {
       console.warn('Voice silence detector unavailable:', vadErr);
       recVadAvailable = false;
-      if (autoStatusEl) autoStatusEl.innerText = 'Tap ✅ DONE — SEND NOW when finished';
+      setVoiceDoneButtonState(true);
+      if (autoStatusEl) autoStatusEl.innerText = 'Tap ✅ FINISHED — SEND MESSAGE when you stop talking';
     }
   }
 
@@ -2505,14 +2625,14 @@ window.startNanaVoiceRecording = async () => {
     const progEl = $('nana-rec-progress');
 
     if (autoExtendEnabled && hardRemMs > 15000 && !continuousTvNoise) {
-      if (cdEl) cdEl.innerText = '🎙️ Recording...';
+      if (cdEl) cdEl.innerText = hasSpoken ? '🎙️ Recording your voice...' : 'Just talk normally to the tablet';
       if (progEl) {
         const usedPct = Math.min(100, ((now - recStartedAtMs) / Math.max(1000, recHardDeadlineMs - recStartedAtMs)) * 100);
         progEl.style.width = `${Math.max(8, 100 - usedPct)}%`;
         progEl.style.background = '#22c55e';
       }
     } else {
-      if (cdEl) cdEl.innerText = remSec <= 10 ? `⏳ Finishing soon (${remSec}s)` : '🎙️ Recording...';
+      if (cdEl) cdEl.innerText = remSec <= 10 ? `⏳ Finishing soon (${remSec}s)` : (hasSpoken ? '🎙️ Recording your voice...' : 'Just talk normally to the tablet');
       if (progEl) {
         progEl.style.width = `${Math.max(0, Math.min(100, (remMs / totalMs) * 100))}%`;
         progEl.style.background = remSec <= 10 ? '#f59e0b' : '#22c55e';
@@ -2547,7 +2667,7 @@ function ensureReplyChooserOverlay() {
     <div style="font-size:clamp(1.6rem,4vw,2.2rem);font-weight:900;color:#fef08a;">💬 How would you like to reply?</div>
     <button type="button" id="nana-chooser-speak-btn" style="width:min(540px,92vw);padding:32px 20px;border-radius:22px;border:4px solid #fef08a;background:linear-gradient(135deg,#065f46,#059669);color:#fff;font-size:clamp(1.7rem,4.5vw,2.3rem);font-weight:900;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,0.45);">
       🎙️ SPEAK A MESSAGE
-      <span style="display:block;font-size:1.05rem;font-weight:700;color:#d1fae5;margin-top:6px;">Just talk — no typing needed</span>
+      <span style="display:block;font-size:1.1rem;font-weight:700;color:#d1fae5;margin-top:6px;">Tap once, then just talk — no need to hold</span>
     </button>
     <button type="button" id="nana-chooser-type-btn" style="width:min(540px,92vw);padding:20px;border-radius:18px;border:2px solid #64748b;background:#1e293b;color:#e2e8f0;font-size:1.35rem;font-weight:800;cursor:pointer;">
       ⌨️ Type a Message

@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.17";
+} from "./nana-core.js?v=2.9.18";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -279,32 +279,34 @@ function evaluateFamilyBatteryChatAlerts() {
   }
 }
 
-// --- 1B. REPEAT-CALL / RESTLESSNESS GENTLE FAMILY HEADS-UP ---
-const restlessnessEvents = { call: [], chat: [] };
+// --- 1B. REPEAT UNANSWERED-CALL GENTLE FAMILY HEADS-UP ---
+const restlessnessEvents = { call: [] };
 function reportNanaRestlessnessEvent(kind, detail = '') {
+  if (kind !== 'call') return; // Only alert on unanswered call attempts (chat messages are already visible in Telegram)
   if (role !== 'nana' || NanaCore.isTelemetryPaused?.()) return;
   if (settings.restlessnessAlertsEnabled === false) return;
   if (!firebaseConnected || !state.settingsLoaded) return;
 
   const now = Date.now();
   const hr = new Date(now).getHours();
-  if (settings.restlessnessEveningOnly !== false) {
+  if (settings.restlessnessEveningOnly === true) {
     const startHr = Number(settings.eveningCalmStartHour ?? 16);
     if (hr < startHr || hr >= 22) return;
   }
 
-  const bucket = restlessnessEvents[kind];
-  if (!bucket) return;
+  const bucket = restlessnessEvents.call;
   const windowMin = Math.max(5, Number(settings.restlessnessWindowMin ?? 15) || 15);
   const windowMs = windowMin * 60000;
   const threshold = Math.max(2, Number(settings.restlessnessThreshold ?? 3) || 3);
   const cooldownMs = Math.max(15, Number(settings.restlessnessCooldownMin ?? 45) || 45) * 60000;
 
-  bucket.push(now);
-  while (bucket.length && (now - bucket[0] > windowMs)) bucket.shift();
+  bucket.push({ ts: now, name: String(detail || '').trim() });
+  while (bucket.length && (now - bucket[0].ts > windowMs)) bucket.shift();
   if (bucket.length < threshold) return;
 
   const count = bucket.length;
+  const triedNames = Array.from(new Set(bucket.map(e => e.name).filter(Boolean)));
+  const triedNote = triedNames.length ? ` (tried ${triedNames.join(', ')})` : '';
   let shouldPost = false;
   runTransaction(refs.alerts, current => {
     shouldPost = false;
@@ -312,18 +314,17 @@ function reportNanaRestlessnessEvent(kind, detail = '') {
     const lastSent = Number(cur.lastRestlessnessAlertAt || 0);
     if (Date.now() - lastSent < cooldownMs) return;
     shouldPost = true;
-    return { ...cur, lastRestlessnessAlertAt: Date.now(), lastRestlessnessKind: kind };
+    return { ...cur, lastRestlessnessAlertAt: Date.now(), lastRestlessnessKind: 'call' };
   }).then(txRes => {
     if (txRes.committed && shouldPost) {
-      const msg = kind === 'call'
-        ? `💛 Gentle heads-up: Nana has tried calling ${count} times in the last ${windowMin} mins${detail ? ` (last tried ${detail})` : ''}. She may be feeling a little unsettled — a quick reassuring call or voice note could help.`
-        : `💛 Gentle heads-up: Nana has sent ${count} messages in the last ${windowMin} mins. She may be feeling a little unsettled — worth checking in if someone is free.`;
+      const msg = `💛 Gentle heads-up: Nana has tried calling ${count} times in the last ${windowMin} mins without getting through${triedNote}. A quick call back or voice note could really help.`;
       bucket.length = 0;
       return postSystemFamilyChatAlert(msg);
     }
   }).catch(() => {});
 }
 hooks.reportNanaRestlessnessEvent = reportNanaRestlessnessEvent;
+hooks.resetNanaRestlessnessCalls = () => { restlessnessEvents.call.length = 0; };
 
 onValue(refs.alerts, snap => {
   state.alertsSnap = snap.val() || {};
