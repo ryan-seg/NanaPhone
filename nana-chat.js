@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.18";
+} from "./nana-core.js?v=2.9.19";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -2085,6 +2085,11 @@ function ensureVoiceRecordOverlay() {
     }
     // If Nana taps Done before speaking at all, gently prompt her to speak instead of sending an empty recording
     if (recVadAvailable && (recTotalSpeechMs < 500 || recPeakVoiceRms < 0.022)) {
+      NanaCore.logUxFriction?.('voice_friction', 'Tapped Finished before speaking', {
+        speechMs: Math.round(recTotalSpeechMs),
+        peakRms: Number(recPeakVoiceRms.toFixed(3)),
+        elapsedMs: gap
+      });
       const autoStatusEl = $('nana-rec-auto-status');
       const micLblEl = $('nana-rec-mic-label');
       if (autoStatusEl) {
@@ -2282,6 +2287,12 @@ window.startNanaVoiceRecording = async () => {
     // Block empty/silent voice notes even if Done was tapped manually
     const noSpeechDetected = recVadAvailable && (recTotalSpeechMs < 550 || recPeakVoiceRms < 0.022);
     if (rawElapsedSec < 1.5 || blob.size < 1000 || noSpeechDetected) {
+      NanaCore.logUxFriction?.('voice_friction', noSpeechDetected ? 'Blocked silent voice recording' : 'Blocked too-short voice recording', {
+        elapsedSec: Number(rawElapsedSec.toFixed(1)),
+        speechMs: Math.round(recTotalSpeechMs),
+        peakRms: Number(recPeakVoiceRms.toFixed(3)),
+        manualDone: !!recManualDone
+      });
       if ($('tg-send-status')) {
         $('tg-send-status').innerText = '🎙️ Didn’t hear your voice — nothing was sent';
         setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 4500);
@@ -2557,6 +2568,10 @@ window.startNanaVoiceRecording = async () => {
         }
 
         if (!hasSpoken && noSpeechCancelMs > 0 && elapsedMs >= noSpeechCancelMs) {
+          NanaCore.logUxFriction?.('voice_friction', `No voice heard after ${noSpeechCancelSec}s (auto-cancelled)`, {
+            elapsedSec: Math.round(elapsedMs / 1000),
+            peakRms: Number(recPeakVoiceRms.toFixed(3))
+          });
           cancelNanaVoiceRecording(true);
           if ($('tg-send-status')) {
             $('tg-send-status').innerText = '🎙️ Didn’t hear your voice — nothing was sent';

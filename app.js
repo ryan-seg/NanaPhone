@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.18";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.18";
+} from "./nana-core.js?v=2.9.19";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.19";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -495,8 +495,10 @@ window.openCallConfirmation = (member) => {
   $('confirm-timer').innerText = s;
   clearInterval(confirmTimer);
   confirmTimer = setInterval(() => {
-    if (--s <= 0) window.dismissCallConfirm();
-    else $('confirm-timer').innerText = s;
+    if (--s <= 0) {
+      NanaCore.logUxFriction?.('call_friction', `Call confirm timed out (15s) for ${member.name}`, { target: member.name });
+      window.dismissCallConfirm();
+    } else $('confirm-timer').innerText = s;
   }, 1000);
 };
 window.dismissCallConfirm = () => {

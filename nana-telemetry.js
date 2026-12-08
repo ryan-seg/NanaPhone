@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.18";
+} from "./nana-core.js?v=2.9.19";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -1948,7 +1948,8 @@ if (role === 'nana') {
 }
 
 // --- 6. PASSIVE UX FRICTION, GUARD-REJECTION LOGGER & REMOTE HELPER ACTIONS ---
-const INTERACTIVE_UX_SEL = 'button, a, input, select, textarea, summary, [role="button"], .family-card, .nav-pill-btn, .staff-pill, .tg-text-display, .message-ticker-bar, .video-stage-box, .patience-card, #ringing-screen, #patience-board, .ch-key-btn, .nana-ss-overlay, .nana-predict-btn, .emoji-key-btn, .kb-letter-btn, .tg-send-btn';
+const INTERACTIVE_UX_SEL = 'button, a, input, select, textarea, summary, [role="button"], .family-card, .nav-pill-btn, .staff-pill, .tg-text-display, .message-ticker-bar, .video-stage-box, .patience-card, #ringing-screen, #patience-board, .ch-key-btn, .nana-ss-overlay, .nana-predict-btn, .emoji-key-btn, .kb-letter-btn, .tg-send-btn, .chat-photos-btn, .cpb-close-btn, .cpb-nav-btn';
+const UX_LOG_LIMIT = 150;
 let lastUxWriteMs = 0;
 let lastUxDedupKey = '';
 let lastUxDedupMs = 0;
@@ -1958,7 +1959,7 @@ export function logUxFriction(kind, detail, extra = {}) {
   if (NanaCore.isTelemetryPaused?.()) return;
   const now = Date.now();
   const cleanKind = String(kind || 'info').slice(0, 32);
-  const cleanDetail = String(detail || '').trim().slice(0, 90);
+  const cleanDetail = String(detail || '').trim().slice(0, 110);
   const dedupKey = `${cleanKind}|${cleanDetail}`;
   if (dedupKey === lastUxDedupKey && (now - lastUxDedupMs < 1200)) return;
   if (now - lastUxWriteMs < 350) return;
@@ -1968,6 +1969,7 @@ export function logUxFriction(kind, detail, extra = {}) {
 
   const payload = {
     ts: now,
+    ver: CONFIG.appVersion || '',
     kind: cleanKind,
     detail: cleanDetail,
     screen: getNanaCurrentScreenState(),
@@ -1978,10 +1980,20 @@ export function logUxFriction(kind, detail, extra = {}) {
 NanaCore.logUxFriction = logUxFriction;
 
 if (role === 'nana') {
-  const findNearestControlLabel = (x, y) => {
-    let bestLabel = '';
-    let bestDist = 120;
-    document.querySelectorAll('button, .family-card, .nav-pill-btn, .staff-pill, .tg-text-display, .message-ticker-bar, .tg-send-btn').forEach(el => {
+  const describeElementBrief = (el) => {
+    if (!el || !el.tagName) return '';
+    const tag = el.tagName.toLowerCase();
+    const id = el.id ? `#${el.id}` : '';
+    const cls = typeof el.className === 'string'
+      ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).map(c => `.${c}`).join('')
+      : '';
+    return `${tag}${id || cls}`.slice(0, 36);
+  };
+
+  const findNearestControlInfo = (x, y) => {
+    let best = null;
+    let bestDist = 140;
+    document.querySelectorAll('button, .family-card, .nav-pill-btn, .staff-pill, .tg-text-display, .message-ticker-bar, .tg-send-btn, .chat-photos-btn').forEach(el => {
       const r = el.getBoundingClientRect();
       if (!r || r.width <= 0 || r.height <= 0) return;
       const cx = Math.max(r.left, Math.min(x, r.right));
@@ -1991,11 +2003,18 @@ if (role === 'nana') {
         const lbl = (el.innerText || el.getAttribute('aria-label') || el.title || '').replace(/\s+/g, ' ').trim();
         if (lbl) {
           bestDist = d;
-          bestLabel = lbl.slice(0, 28);
+          const midX = (r.left + r.right) / 2;
+          const midY = (r.top + r.bottom) / 2;
+          const dx = x - midX;
+          const dy = y - midY;
+          const dir = Math.abs(dy) >= Math.abs(dx)
+            ? (dy < 0 ? 'above' : 'below')
+            : (dx < 0 ? 'left of' : 'right of');
+          best = { label: lbl.slice(0, 28), distPx: Math.round(d), dir };
         }
       }
     });
-    return bestLabel;
+    return best;
   };
 
   let uxStart = null;
@@ -2006,7 +2025,31 @@ if (role === 'nana') {
     if (e.isPrimary === false) return;
     if (state.currentState && state.currentState !== 'idle') return;
     if (state.isPhotoScreensaverActive || document.body.classList.contains('screen-dimmed')) return;
-    uxStart = { id: e.pointerId, x: e.clientX, y: e.clientY, ts: Date.now(), target: e.target };
+    uxStart = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      ts: Date.now(),
+      target: e.target,
+      pointerType: e.pointerType || 'touch'
+    };
+  }, { capture: true, passive: true });
+
+  window.addEventListener('pointercancel', (e) => {
+    if (!uxStart || e.pointerId !== uxStart.id) return;
+    const start = uxStart;
+    uxStart = null;
+    if (state.currentState && state.currentState !== 'idle') return;
+    if (state.isPhotoScreensaverActive || document.body.classList.contains('screen-dimmed')) return;
+    const interactive = start.target?.closest?.(INTERACTIVE_UX_SEL);
+    if (!interactive) return;
+    if (interactive.closest('#bulletin-posts-container')) return;
+    const lbl = (interactive.innerText || interactive.id || describeElementBrief(interactive)).replace(/\s+/g, ' ').trim().slice(0, 28);
+    logUxFriction('touch_cancel', `Touch cancelled on "${lbl}"`, {
+      touchMs: Date.now() - start.ts,
+      targetEl: describeElementBrief(interactive),
+      pointerType: start.pointerType
+    });
   }, { capture: true, passive: true });
 
   window.addEventListener('pointerup', (e) => {
@@ -2020,6 +2063,7 @@ if (role === 'nana') {
     if (dist > 18) return; // Ignore scroll/drag gestures
 
     const now = Date.now();
+    const touchMs = Math.max(0, now - start.ts);
     const xPct = Math.round((e.clientX / Math.max(1, window.innerWidth || 1)) * 100);
     const yPct = Math.round((e.clientY / Math.max(1, window.innerHeight || 1)) * 100);
     const interactive = start.target?.closest?.(INTERACTIVE_UX_SEL);
@@ -2030,18 +2074,35 @@ if (role === 'nana') {
     const cluster = recentTaps.filter(t => Math.hypot(t.x - e.clientX, t.y - e.clientY) <= 90);
     if (cluster.length >= 3 && (now - lastRageLogMs > 3000)) {
       lastRageLogMs = now;
+      const near = interactive ? null : findNearestControlInfo(e.clientX, e.clientY);
       const lbl = interactive
         ? (interactive.innerText || interactive.id || 'button').replace(/\s+/g, ' ').trim().slice(0, 28)
-        : (findNearestControlLabel(e.clientX, e.clientY) || 'empty area');
-      logUxFriction('rage_tap', `${cluster.length} rapid taps on/near "${lbl}"`, { count: cluster.length, xPct, yPct });
+        : (near?.label || 'empty area');
+      logUxFriction('rage_tap', `${cluster.length} rapid taps on/near "${lbl}"`, {
+        count: cluster.length,
+        xPct,
+        yPct,
+        touchMs,
+        targetEl: describeElementBrief(interactive || start.target),
+        pointerType: start.pointerType
+      });
       return;
     }
 
     // 2. Dead-zone tap detection (tapped non-interactive text/background)
     if (!interactive) {
-      const nearest = findNearestControlLabel(e.clientX, e.clientY);
-      const detail = nearest ? `Tapped non-button area near "${nearest}"` : 'Tapped non-button area';
-      logUxFriction('dead_tap', detail, { xPct, yPct });
+      const near = findNearestControlInfo(e.clientX, e.clientY);
+      const detail = near
+        ? `Tapped ${near.distPx}px ${near.dir} "${near.label}"`
+        : 'Tapped non-button area';
+      logUxFriction('dead_tap', detail, {
+        xPct,
+        yPct,
+        touchMs,
+        nearestDistPx: near ? near.distPx : undefined,
+        targetEl: describeElementBrief(start.target),
+        pointerType: start.pointerType
+      });
     }
   }, { capture: true, passive: true });
 
@@ -2105,11 +2166,196 @@ if (role === 'nana') {
     } else if (action === 'wake_screen') {
       window.dismissNanaScreensaver?.();
       window.wakeScreenAndResetDimTimer?.();
+    } else if (action === 'open_launcher') {
+      window.dismissNanaScreensaver?.();
+      window.wakeScreenAndResetDimTimer?.();
+      window.AndroidBridge?.unlockAdminForFiveMinutes?.();
+      window.AndroidBridge?.openLenovoLauncher?.();
+    } else if (action === 'open_android_settings') {
+      window.dismissNanaScreensaver?.();
+      window.wakeScreenAndResetDimTimer?.();
+      window.AndroidBridge?.unlockAdminForFiveMinutes?.();
+      window.AndroidBridge?.openAndroidSettings?.();
+    } else if (action === 'relock_kiosk') {
+      window.AndroidBridge?.relockKioskNow?.();
     }
   });
 }
 
 let uxFilterMode = 'all';
+
+function getSortedUxFrictionEntries() {
+  return Object.entries(state.uxFrictionSnap || {})
+    .filter(([, v]) => v && v.ts)
+    .sort((a, b) => (Number(b[1].ts) || 0) - (Number(a[1].ts) || 0));
+}
+
+function formatUxEventExtras(v) {
+  const extras = [];
+  if (v.xPct != null && v.yPct != null) extras.push(`pos=${v.xPct}%,${v.yPct}%`);
+  if (v.touchMs != null) extras.push(`hold=${v.touchMs}ms`);
+  if (v.gapMs != null) extras.push(`gap=${v.gapMs}ms${v.minGapMs ? `<${v.minGapMs}ms` : ''}`);
+  if (v.distPx != null) extras.push(`drift=${v.distPx}px${v.maxMovePx ? `>${v.maxMovePx}px` : ''}`);
+  if (v.speechMs != null) extras.push(`speech=${v.speechMs}ms`);
+  if (v.peakRms != null) extras.push(`rms=${v.peakRms}`);
+  if (v.elapsedSec != null) extras.push(`dur=${v.elapsedSec}s`);
+  if (v.manualDone != null) extras.push(`manualDone=${v.manualDone}`);
+  if (v.key) extras.push(`key="${v.key}"`);
+  if (v.target) extras.push(`target="${v.target}"`);
+  if (v.targetEl) extras.push(`el=${v.targetEl}`);
+  if (v.stayedMs != null) extras.push(`stayed=${(v.stayedMs / 1000).toFixed(1)}s`);
+  if (v.ver) extras.push(`v${v.ver}`);
+  return extras;
+}
+
+function buildUxFrictionReviewReport(entries) {
+  const nowStr = new Date().toLocaleString('en-GB', { hour12: false });
+  const p = state.presenceSnap || {};
+  const countsByKind = {};
+  const hotspotMap = new Map();
+
+  entries.forEach(([, v]) => {
+    const k = v.kind || 'other';
+    countsByKind[k] = (countsByKind[k] || 0) + 1;
+    const hKey = `[${k}] (${v.screen || 'Unknown'}) ${v.detail || ''}`;
+    hotspotMap.set(hKey, (hotspotMap.get(hKey) || 0) + 1);
+  });
+
+  const topHotspots = Array.from(hotspotMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8);
+
+  const lines = [
+    `=== NanaPhone UX Friction Review Report ===`,
+    `Generated: ${nowStr} | Portal Version: v${CONFIG.appVersion}`,
+    `Tablet Status: ${p.online ? 'Online' : 'Offline'} | Screen: ${p.currentScreen || 'Unknown'} | Battery: ${p.batteryLevel != null ? `${p.batteryLevel}% (${p.isCharging ? 'Charging' : 'Unplugged'})` : 'Unknown'} | LowPower: ${p.lowPowerMode ? 'ON' : 'OFF'}`,
+    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 350}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 5}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
+    ``
+  ];
+
+  const kindOrder = ['guard_reject', 'dead_tap', 'rage_tap', 'touch_cancel', 'voice_friction', 'kb_timeout', 'kb_backspace', 'abandoned_screen', 'call_friction'];
+  const summaryParts = kindOrder
+    .filter(k => countsByKind[k])
+    .map(k => `${k}=${countsByKind[k]}`);
+  Object.keys(countsByKind).forEach(k => {
+    if (!kindOrder.includes(k)) summaryParts.push(`${k}=${countsByKind[k]}`);
+  });
+  lines.push(`Summary (${entries.length} events): ${summaryParts.length ? summaryParts.join(', ') : 'None'}`);
+
+  if (topHotspots.length) {
+    lines.push(``, `Top Recurring Friction Hotspots:`);
+    topHotspots.forEach(([label, cnt], idx) => {
+      lines.push(`  ${idx + 1}. (${cnt}x) ${label}`);
+    });
+  }
+
+  const videoIssues = Object.values(state.videoIssuesSnap || {}).filter(Boolean);
+  if (videoIssues.length) {
+    lines.push(``, `Active Broken Video Alerts (${videoIssues.length}):`);
+    videoIssues.slice(0, 8).forEach(vi => {
+      lines.push(`  - ${vi.title || 'Video'}: ${vi.reason || 'error'}`);
+    });
+  }
+
+  lines.push(``, `Timeline (newest first, ${entries.length} events):`);
+  if (!entries.length) {
+    lines.push(`  (No friction events logged yet)`);
+  } else {
+    entries.forEach(([, v]) => {
+      const d = new Date(Number(v.ts));
+      const dt = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+      const tm = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+      const extras = formatUxEventExtras(v);
+      lines.push(`- [${dt} ${tm}] [${v.kind}] (${v.screen || '?'}) ${v.detail || ''}${extras.length ? ` | ${extras.join(' ; ')}` : ''}`);
+    });
+  }
+  return lines.join('\n');
+}
+
+function showUxReportCopyModal(reportText) {
+  let modal = $('ux-report-copy-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'ux-report-copy-modal';
+    modal.style.cssText = 'display:none;position:fixed;inset:0;z-index:10090;background:rgba(2,6,23,0.92);align-items:center;justify-content:center;padding:18px;';
+    modal.innerHTML = `
+      <div style="width:min(680px,95vw);background:#0f172a;border:3px solid #38bdf8;border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <div style="font-size:1.1rem;font-weight:900;color:#fef08a;">📋 UX Friction Review Report</div>
+          <button type="button" class="opt-btn" style="flex:0;padding:5px 12px;background:#7f1d1d;color:#fff;" onclick="document.getElementById('ux-report-copy-modal').style.display='none'">✖ Close</button>
+        </div>
+        <div style="font-size:0.85rem;color:#cbd5e1;">Tap Select All &amp; Copy, then paste straight into chat for review:</div>
+        <textarea id="ux-report-copy-ta" readonly style="width:100%;height:300px;background:#020617;color:#e2e8f0;border:2px solid #334155;border-radius:12px;padding:10px;font-family:monospace;font-size:0.8rem;user-select:text;-webkit-user-select:text;"></textarea>
+      </div>
+    `;
+    document.body.appendChild(modal);
+  }
+  const ta = $('ux-report-copy-ta');
+  if (ta) {
+    ta.value = reportText;
+    modal.style.display = 'flex';
+    setTimeout(() => { ta.focus(); ta.select(); }, 50);
+  }
+}
+
+window.copyUxFrictionReport = async () => {
+  const entries = getSortedUxFrictionEntries();
+  const report = buildUxFrictionReviewReport(entries);
+  const st = $('lbl-ux-export-status');
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(report);
+      if (st) {
+        st.style.color = '#4ade80';
+        st.innerText = '✅ Copied! Ready to paste';
+        setTimeout(() => { if ($('lbl-ux-export-status')) $('lbl-ux-export-status').innerText = ''; }, 3500);
+      }
+      return;
+    }
+  } catch (_) {}
+  showUxReportCopyModal(report);
+};
+
+window.downloadUxFrictionReport = (format = 'txt') => {
+  const entries = getSortedUxFrictionEntries();
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const isJson = format === 'json';
+  const content = isJson
+    ? JSON.stringify({
+        generatedAt: new Date().toISOString(),
+        appVersion: CONFIG.appVersion,
+        presence: state.presenceSnap || {},
+        uxSettings: {
+          nanaMessageEntryMode: settings.nanaMessageEntryMode || 'choice',
+          keyboardLayout: settings.keyboardLayout || 'qwerty',
+          keyboardTimeoutSec: settings.keyboardTimeoutSec ?? 60,
+          keyGuardMs: settings.keyGuardMs ?? 350,
+          voiceAutoSendSilenceSec: settings.voiceAutoSendSilenceSec ?? 5,
+          voiceNoSpeechCancelSec: settings.voiceNoSpeechCancelSec ?? 15,
+          voiceTvGuardMode: settings.voiceTvGuardMode || 'normal',
+          voiceNoiseSuppression: settings.voiceNoiseSuppression !== false
+        },
+        events: entries.map(([id, v]) => ({ id, ...v }))
+      }, null, 2)
+    : buildUxFrictionReviewReport(entries);
+
+  const blob = new Blob([content], { type: isJson ? 'application/json;charset=utf-8' : 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `nanaphone-ux-report-${dateStamp}.${isJson ? 'json' : 'txt'}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+
+  const st = $('lbl-ux-export-status');
+  if (st) {
+    st.style.color = '#4ade80';
+    st.innerText = `✅ Downloaded .${isJson ? 'json' : 'txt'}`;
+    setTimeout(() => { if ($('lbl-ux-export-status')) $('lbl-ux-export-status').innerText = ''; }, 3500);
+  }
+};
 
 window.setRyanUxFilter = (mode) => {
   uxFilterMode = mode || 'all';
@@ -2171,12 +2417,10 @@ function renderRyanUxFrictionAndHelper() {
   }
   if (!card) return;
 
-  const entries = Object.entries(state.uxFrictionSnap || {})
-    .filter(([, v]) => v && v.ts)
-    .sort((a, b) => (Number(b[1].ts) || 0) - (Number(a[1].ts) || 0));
-
+  const entries = getSortedUxFrictionEntries();
   const guardCount = entries.filter(([, v]) => v.kind === 'guard_reject').length;
-  const tapCount = entries.filter(([, v]) => v.kind === 'dead_tap' || v.kind === 'rage_tap').length;
+  const tapCount = entries.filter(([, v]) => v.kind === 'dead_tap' || v.kind === 'rage_tap' || v.kind === 'touch_cancel').length;
+  const voiceCount = entries.filter(([, v]) => v.kind === 'voice_friction').length;
   const meta = $('ryan-ux-acc-meta');
   if (meta) {
     meta.innerText = entries.length ? `${entries.length} events • ${guardCount} guard blocks` : 'No friction logged';
@@ -2184,29 +2428,29 @@ function renderRyanUxFrictionAndHelper() {
 
   const filtered = entries.filter(([, v]) => {
     if (uxFilterMode === 'guards') return v.kind === 'guard_reject';
-    if (uxFilterMode === 'taps') return v.kind === 'dead_tap' || v.kind === 'rage_tap';
-    if (uxFilterMode === 'kb') return v.kind === 'kb_timeout' || v.kind === 'kb_backspace' || v.kind === 'abandoned_screen';
+    if (uxFilterMode === 'taps') return v.kind === 'dead_tap' || v.kind === 'rage_tap' || v.kind === 'touch_cancel';
+    if (uxFilterMode === 'voice') return v.kind === 'voice_friction';
+    if (uxFilterMode === 'kb') return v.kind === 'kb_timeout' || v.kind === 'kb_backspace' || v.kind === 'abandoned_screen' || v.kind === 'call_friction';
     return true;
-  }).slice(0, 50);
+  }).slice(0, 80);
 
   const badgeFor = (k) => {
     if (k === 'guard_reject') return '<span style="background:#7c2d12;color:#fed7aa;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">🛡️ GUARD</span>';
     if (k === 'rage_tap') return '<span style="background:#7f1d1d;color:#fecaca;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">🔥 RAGE</span>';
     if (k === 'dead_tap') return '<span style="background:#1e3a8a;color:#bfdbfe;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">👆 MIS-TAP</span>';
+    if (k === 'touch_cancel') return '<span style="background:#9a3412;color:#ffedd5;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">⚠️ CANCEL</span>';
+    if (k === 'voice_friction') return '<span style="background:#065f46;color:#a7f3d0;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">🎙️ VOICE</span>';
     if (k === 'kb_timeout' || k === 'kb_backspace') return '<span style="background:#581c87;color:#e9d5ff;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">⌨️ KB</span>';
+    if (k === 'call_friction') return '<span style="background:#831843;color:#fbcfe8;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">📞 CALL</span>';
     if (k === 'abandoned_screen') return '<span style="background:#3f3f46;color:#e4e4e7;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">🚪 LEFT</span>';
     return `<span style="background:#334155;color:#cbd5e1;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">${esc(k)}</span>`;
   };
 
   const rowsHtml = filtered.length
     ? filtered.map(([, v]) => {
-        const tStr = new Date(Number(v.ts)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        const extras = [];
-        if (v.screen) extras.push(v.screen);
-        if (v.xPct != null && v.yPct != null) extras.push(`x:${v.xPct}% y:${v.yPct}%`);
-        if (v.gapMs != null) extras.push(`${v.gapMs}ms${v.minGapMs ? ` < ${v.minGapMs}ms` : ''}`);
-        if (v.distPx != null) extras.push(`drift ${v.distPx}px`);
-        if (v.key) extras.push(`key "${v.key}"`);
+        const d = new Date(Number(v.ts));
+        const tStr = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        const extras = [v.screen, ...formatUxEventExtras(v)].filter(Boolean);
         return `<div style="padding:6px 0;border-bottom:1px solid rgba(148,163,184,0.16);font-size:0.84rem;line-height:1.35;">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             ${badgeFor(v.kind)}
@@ -2239,13 +2483,20 @@ function renderRyanUxFrictionAndHelper() {
       <button type="button" class="opt-btn" style="background:#16a34a;border-color:#86efac;color:#fff;" onclick="sendRemoteHelperAction('relock_kiosk', 'Re-Lock Kiosk')">🔒 Re-Lock Kiosk</button>
     </div>
 
-    <div class="settings-label" style="margin-top:4px;"><span>🕵️ Passive Friction &amp; Guard Rejections (${entries.length})</span><button type="button" class="opt-btn" style="flex:0;padding:4px 10px;font-size:0.8rem;background:#334155;" onclick="clearUxFrictionLog()">🧹 Clear</button></div>
-    <div class="settings-sub" style="margin-bottom:6px;">${guardCount} guard rejections • ${tapCount} mis-taps/rage taps (last 50 kept).</div>
+    <div class="settings-label" style="margin-top:4px;"><span>🕵️ UX Friction &amp; Diagnostic Log (${entries.length})</span><span id="lbl-ux-export-status" style="font-size:0.82rem;color:#4ade80;"></span></div>
+    <div class="settings-sub" style="margin-bottom:6px;">${guardCount} guard blocks • ${tapCount} tap issues • ${voiceCount} voice issues (last ${UX_LOG_LIMIT} kept).</div>
+    <div class="opt-row" style="margin-bottom:8px;">
+      <button type="button" class="opt-btn" style="background:#059669;border-color:#6ee7b7;color:#fff;font-weight:800;" onclick="copyUxFrictionReport()">📋 Copy Review Report</button>
+      <button type="button" class="opt-btn" style="flex:0;padding:6px 11px;font-size:0.82rem;" onclick="downloadUxFrictionReport('txt')">⬇️ .txt</button>
+      <button type="button" class="opt-btn" style="flex:0;padding:6px 11px;font-size:0.82rem;" onclick="downloadUxFrictionReport('json')">⬇️ .json</button>
+      <button type="button" class="opt-btn" style="flex:0;padding:6px 10px;font-size:0.82rem;background:#334155;" onclick="if(confirm('Clear all logged UX friction events?')) clearUxFrictionLog()">🧹 Clear</button>
+    </div>
     <div class="opt-row" style="margin-bottom:8px;">
       <button type="button" class="opt-btn" style="${filterBtnStyle('all')}" onclick="setRyanUxFilter('all')">All</button>
       <button type="button" class="opt-btn" style="${filterBtnStyle('guards')}" onclick="setRyanUxFilter('guards')">🛡️ Guards</button>
-      <button type="button" class="opt-btn" style="${filterBtnStyle('taps')}" onclick="setRyanUxFilter('taps')">👆 Mis-Taps</button>
-      <button type="button" class="opt-btn" style="${filterBtnStyle('kb')}" onclick="setRyanUxFilter('kb')">⌨️ KB/Screen</button>
+      <button type="button" class="opt-btn" style="${filterBtnStyle('taps')}" onclick="setRyanUxFilter('taps')">👆 Taps</button>
+      <button type="button" class="opt-btn" style="${filterBtnStyle('voice')}" onclick="setRyanUxFilter('voice')">🎙️ Voice</button>
+      <button type="button" class="opt-btn" style="${filterBtnStyle('kb')}" onclick="setRyanUxFilter('kb')">⌨️ KB/Calls</button>
     </div>
     <div style="max-height:280px;overflow-y:auto;padding-right:4px;">${rowsHtml}</div>
   `;
@@ -2268,7 +2519,7 @@ if (role === 'family') {
       state.videoIssuesSnap = snap.val() || {};
       renderRyanControlsInsights();
     });
-    onValue(query(refs.uxFriction, limitToLast(50)), snap => {
+    onValue(query(refs.uxFriction, limitToLast(UX_LOG_LIMIT)), snap => {
       state.uxFrictionSnap = snap.val() || {};
       renderRyanUxFrictionAndHelper();
     });
