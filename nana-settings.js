@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.13";
+} from "./nana-core.js?v=2.9.16";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -155,6 +155,14 @@ const fmtDelay = (sec) => {
             <button class="opt-btn" id="remote-refresh-family-btn" onclick="requestFamilyReload()">📱 Prompt Family Update</button>
           </div>
         </div>
+        ${isAdminFamilyMember ? `<div class="settings-card">
+          <div class="settings-label"><span>📦 Push APK Update to Nana's Tablet</span><span id="lbl-apk-push-status" style="font-size:0.85rem;color:#38bdf8;"></span></div>
+          <div class="settings-sub" style="margin-bottom:6px;">Paste a direct <code>.apk</code> download link to download &amp; prompt install on Nana's tablet.</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <input id="remote-apk-url-input" type="url" placeholder="https://.../nanaphone.apk" style="flex:1 1 220px;padding:8px 12px;border-radius:10px;border:1.5px solid #475569;background:#0f172a;color:#fff;font-size:0.9rem;user-select:text;-webkit-user-select:text;" />
+            <button type="button" class="opt-btn" id="remote-push-apk-btn" style="flex:0 0 auto;background:#059669;border-color:#6ee7b7;color:#fff;" onclick="pushApkUpdateToTablet()">📲 Push APK</button>
+          </div>
+        </div>` : ''}
         <div class="settings-card" id="test-links-card">
           <div class="settings-label"><span>🧪 Test Calls Without Nana</span></div>
           <div class="settings-sub">Practice calls in a private sandbox without ringing Nana's tablet.</div>
@@ -813,6 +821,33 @@ window.requestFamilyReload = async () => {
 
 window.requestTabletReload = window.requestNanaReload;
 
+window.pushApkUpdateToTablet = async () => {
+  const inp = $('remote-apk-url-input');
+  const btn = $('remote-push-apk-btn');
+  const st = $('lbl-apk-push-status');
+  const url = String(inp?.value || '').trim();
+  if (!/^https?:\/\/\S+/i.test(url)) {
+    if (st) { st.style.color = '#f87171'; st.innerText = '⚠️ Enter a valid http(s):// APK URL'; }
+    return;
+  }
+  try {
+    if (btn) btn.disabled = true;
+    if (st) { st.style.color = '#38bdf8'; st.innerText = '⏳ Sending...'; }
+    settings.lastApkUrl = url;
+    await update(refs.settings, { lastApkUrl: url });
+    await set(refs.apkUpdateCmd, { url, requestedAt: Date.now(), requestedBy: callerId || 'ryan' });
+    if (st) { st.style.color = '#4ade80'; st.innerText = '✅ Pushed to tablet!'; }
+    if (btn) {
+      btn.innerText = '✅ Pushed!';
+      setTimeout(() => { btn.innerText = '📲 Push APK'; }, 4000);
+    }
+  } catch (_) {
+    if (st) { st.style.color = '#f87171'; st.innerText = '⚠️ Failed to send'; }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+};
+
 export function refreshSettingsUI() {
   const callingOn = !!settings.callingEnabled;
   document.body.classList.toggle('calling-off', !callingOn);
@@ -847,6 +882,10 @@ export function refreshSettingsUI() {
 
   if ($('in-call-vol-label')) $('in-call-vol-label').innerText = `${callVol}%`;
   if ($('nana-vol-display')) $('nana-vol-display').innerText = `${radVol}%`;
+  const apkInp = $('remote-apk-url-input');
+  if (apkInp && document.activeElement !== apkInp && typeof settings.lastApkUrl === 'string' && !apkInp.value) {
+    apkInp.value = settings.lastApkUrl;
+  }
 
   document.querySelectorAll('.lbl-bright-summary').forEach(e => { e.innerText = `${awakeB}% ➔ ${dimB}% (${fmtDelay(dimSec)})`; });
   const ssOn = settings.photoScreensaverEnabled !== false;

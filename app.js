@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.13";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.13";
+} from "./nana-core.js?v=2.9.16";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.16";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -1472,6 +1472,23 @@ function showFamilyUpdatePromptModal() {
   watchReloadRef(refs.reloadCmd, 'nana_last_reload_cmd');
   setInterval(tryReload, 5000);
 
+  if (role === 'nana') {
+    onValue(refs.apkUpdateCmd, (snap) => {
+      const val = snap.val();
+      const url = String(val?.url || '').trim();
+      const ts = Number(val?.requestedAt) || 0;
+      if (!ts || !/^https?:\/\/\S+/i.test(url)) return;
+      const lastHandled = Number(localStorage.getItem('nana_last_apk_update_at') || 0);
+      if (ts <= lastHandled || (Date.now() - ts) > 10 * 60 * 1000) return;
+      localStorage.setItem('nana_last_apk_update_at', String(ts));
+      if (window.AndroidBridge?.downloadAndInstallApk) {
+        window.AndroidBridge.downloadAndInstallApk(url);
+      } else {
+        window.location.href = url;
+      }
+    });
+  }
+
   // Quiet nightly maintenance reload around 4:00 AM on Nana's tablet
   // Runs only when idle and up for >24 hours to clear memory build-up and pick up new code
   if (role === 'nana') {
@@ -1535,6 +1552,7 @@ onValue(refs.callState, snap => {
     if ($('end-call-confirm-modal')) $('end-call-confirm-modal').style.display = 'none';
   } else if (isActiveNanaTab || isActiveFamilyTab) {
     $('bulletin-modal').style.display = 'none';
+    window.closeChatPhotoBrowser?.();
     if ($('nana-question-modal')) $('nana-question-modal').style.display = 'none';
     if ($('care-home-staff-modal')) window.closeCareHomeStaffModal?.(false);
     window.closeSeniorKeyboard?.(false);

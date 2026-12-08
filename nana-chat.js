@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.13";
+} from "./nana-core.js?v=2.9.16";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -226,7 +226,10 @@ function shouldAllowDoubleLetter(lastWord, c, timeSinceLastTapMs) {
   if (NEVER_DOUBLE_LETTERS.has(c)) return false; // Never allow vv, uu, yy, ww, hh, ii, aa, kk
   if (lastWord.length <= 1) return false; // NO English word starts with a double letter (blocks LL, mm, gg, ss, bb at word start)
   const doubleGuardMs = Math.max(400, Number(settings.keyGuardMs ?? 350));
-  if (timeSinceLastTapMs < doubleGuardMs) return false;
+  if (timeSinceLastTapMs < doubleGuardMs) {
+    NanaCore.logUxFriction?.('guard_reject', 'double_letter_timing', { key: c, gapMs: Math.round(timeSinceLastTapMs), minGapMs: doubleGuardMs });
+    return false;
+  }
   // Block if the word already has a double letter immediately preceding (stops "lloovvee")
   if (lastWord.length >= 3 && lastWord.slice(-2, -1) === lastWord.slice(-3, -2)) return false;
   // Only allow if `lastWord + c` is an actual prefix of a valid double-letter word in Nana's vocabulary!
@@ -513,10 +516,16 @@ window.deleteLastSeniorWord = (ev) => {
     ev.stopPropagation();
   }
   const now = Date.now();
-  if (now - lastKeyTapMs < 160) return;
+  if (now - lastKeyTapMs < 160) {
+    NanaCore.logUxFriction?.('guard_reject', 'word_delete_cooldown', { gapMs: now - lastKeyTapMs, minGapMs: 160 });
+    return;
+  }
   lastKeyTapMs = now;
   const input = $('nana-chat-input');
   if (!input) return;
+  if ((input.value || '').trim()) {
+    NanaCore.logUxFriction?.('kb_backspace', 'deleted_word', { charsLeft: (input.value || '').trim().length });
+  }
   input.value = (input.value || '').trimEnd().replace(/\S+$/, '');
   resetKeyboardAutoHideTimer();
   window.wakeScreenAndResetDimTimer?.();
@@ -736,6 +745,10 @@ function resetKeyboardAutoHideTimer() {
   const sec = Number(settings.keyboardTimeoutSec ?? 60);
   if (sec > 0) {
     keyboardHideTimer = setTimeout(() => {
+      if ($('bulletin-modal')?.classList.contains('kb-fullscreen')) {
+        const charsTyped = ($('nana-chat-input')?.value || '').trim().length;
+        NanaCore.logUxFriction?.('kb_timeout', `Keyboard timed out after ${sec}s`, { charsTyped });
+      }
       window.closeSeniorKeyboard(true);
       syncChatInputDisplay();
     }, sec * 1000);
@@ -765,6 +778,7 @@ window.openFamilyBulletin = () => {
   if ($('senior-onscreen-keyboard')) $('senior-onscreen-keyboard').style.display = 'none';
   renderBulletinFeed(true);
   syncChatInputDisplay();
+  refreshBulletinPhotoHistoryIfNeeded(false);
   window.wakeScreenAndResetDimTimer?.();
   NanaCore.recordTouchActivity?.("Opened Family Chat");
   hooks.broadcastScreen?.();
@@ -775,6 +789,7 @@ window.closeFamilyBulletin = () => {
   pauseActiveChatVoiceMessage?.();
   cancelNanaVoiceRecording?.(true);
   window.closeChatVideoOverlay?.();
+  window.closeChatPhotoBrowser?.();
   window.closeReplyChooser?.();
   $('bulletin-modal').style.display = 'none';
   window.closeSeniorKeyboard(false);
@@ -954,14 +969,20 @@ window.typeSeniorKey = (char, ev) => {
   const timeSinceLastTap = now - lastKeyTapMs;
 
   // 1. Emoji Knuckle Guard: Ignore accidental emoji brushes within 300ms of typing a letter
-  if (isEmoji && (now - lastLetterTapMs < 300)) return;
+  if (isEmoji && (now - lastLetterTapMs < 300)) {
+    NanaCore.logUxFriction?.('guard_reject', 'emoji_knuckle_guard', { key: char, gapMs: now - lastLetterTapMs, minGapMs: 300 });
+    return;
+  }
 
   // 2. Cooldown respects configured keyGuardMs without slowing normal multi-key typing
   const sameKeyGap = cfgGuard > 0 ? Math.max(250, cfgGuard) : 90;
   const minGap = char === 'BACKSPACE'
     ? (sameKey ? 180 : 80)
     : (sameKey ? sameKeyGap : 130);
-  if (timeSinceLastTap < minGap) return;
+  if (timeSinceLastTap < minGap) {
+    NanaCore.logUxFriction?.('guard_reject', 'key_cooldown', { key: char, gapMs: timeSinceLastTap, minGapMs: minGap });
+    return;
+  }
 
   const input = $('nana-chat-input');
   if (!input) return;
@@ -1043,7 +1064,10 @@ window.kbHideTapped = (ev) => {
   }
   const now = Date.now();
   if (now - lastKbHideHandledAt < 500) return;
-  if (now - lastKeyTapMs < 180) return;
+  if (now - lastKeyTapMs < 180) {
+    NanaCore.logUxFriction?.('guard_reject', 'kb_hide_cooldown', { gapMs: now - lastKeyTapMs, minGapMs: 180 });
+    return;
+  }
   lastKbHideHandledAt = now;
   window.closeSeniorKeyboard(true);
 };
@@ -1064,8 +1088,13 @@ window.submitTypedNanaMessage = async () => {
     return;
   }
   const input = $('nana-chat-input');
-  if (!input || (Date.now() - lastKeyTapMs < 180) || !input.value.trim()) return;
+  if (!input || !input.value.trim()) return;
+  if (Date.now() - lastKeyTapMs < 180) {
+    NanaCore.logUxFriction?.('guard_reject', 'send_after_key_guard', { gapMs: Date.now() - lastKeyTapMs, minGapMs: 180 });
+    return;
+  }
   if (Date.now() - lastChatSendMs < 4000) {
+    NanaCore.logUxFriction?.('guard_reject', 'send_4s_cooldown', { gapMs: Date.now() - lastChatSendMs, minGapMs: 4000 });
     const st = $('tg-send-status');
     if (st) { st.style.color = "#ffff00"; st.innerText = "⏳ One moment, then tap Send again"; }
     return;
@@ -1524,7 +1553,10 @@ async function markVoiceListenedByNana(msgKey) {
 window.toggleChatVoiceMessage = async (msgKey) => {
   if (settings.voiceMessagingEnabled === false) return;
   const now = Date.now();
-  if (now - lastVoiceTapAt < VOICE_PLAY_GUARD_MS) return; // Shaky-finger debounce
+  if (now - lastVoiceTapAt < VOICE_PLAY_GUARD_MS) {
+    NanaCore.logUxFriction?.('guard_reject', 'voice_play_guard', { gapMs: now - lastVoiceTapAt, minGapMs: VOICE_PLAY_GUARD_MS });
+    return; // Shaky-finger debounce
+  }
   lastVoiceTapAt = now;
 
   const item = state.bulletinSnap[msgKey];
@@ -2004,7 +2036,11 @@ function ensureVoiceRecordOverlay() {
   document.body.appendChild(ov);
 
   NanaCore.bindFeatherTap($('nana-rec-done-btn'), () => {
-    if (Date.now() - recStartedAtMs < VOICE_REC_GUARD_MS) return;
+    const gap = Date.now() - recStartedAtMs;
+    if (gap < VOICE_REC_GUARD_MS) {
+      NanaCore.logUxFriction?.('guard_reject', 'voice_rec_done_guard', { gapMs: gap, minGapMs: VOICE_REC_GUARD_MS });
+      return;
+    }
     recManualDone = true;
     if (activeRecorder && activeRecorder.state === 'recording') {
       try { activeRecorder.stop(); } catch (_) { cancelNanaVoiceRecording(true); }
@@ -2018,7 +2054,11 @@ function ensureVoiceRecordOverlay() {
     recLastSpeechAtMs = Date.now();
   }, { instant: true });
   NanaCore.bindFeatherTap($('nana-rec-cancel-btn'), () => {
-    if (Date.now() - recStartedAtMs < VOICE_REC_GUARD_MS) return;
+    const gap = Date.now() - recStartedAtMs;
+    if (gap < VOICE_REC_GUARD_MS) {
+      NanaCore.logUxFriction?.('guard_reject', 'voice_rec_cancel_guard', { gapMs: gap, minGapMs: VOICE_REC_GUARD_MS });
+      return;
+    }
     cancelNanaVoiceRecording(false);
   }, { instant: true });
   return ov;
@@ -2519,16 +2559,28 @@ function ensureReplyChooserOverlay() {
   document.body.appendChild(ov);
 
   NanaCore.bindFeatherTap($('nana-chooser-speak-btn'), () => {
-    if (Date.now() - chooserOpenedAtMs < 260) return;
+    const gap = Date.now() - chooserOpenedAtMs;
+    if (gap < 260) {
+      NanaCore.logUxFriction?.('guard_reject', 'reply_chooser_guard', { target: 'speak', gapMs: gap, minGapMs: 260 });
+      return;
+    }
     window.closeReplyChooser();
     window.startNanaVoiceRecording();
   }, { instant: true });
   NanaCore.bindFeatherTap($('nana-chooser-type-btn'), () => {
-    if (Date.now() - chooserOpenedAtMs < 260) return;
+    const gap = Date.now() - chooserOpenedAtMs;
+    if (gap < 260) {
+      NanaCore.logUxFriction?.('guard_reject', 'reply_chooser_guard', { target: 'type', gapMs: gap, minGapMs: 260 });
+      return;
+    }
     window.openActualSeniorKeyboard();
   }, { instant: true });
   NanaCore.bindFeatherTap($('nana-chooser-back-btn'), () => {
-    if (Date.now() - chooserOpenedAtMs < 260) return;
+    const gap = Date.now() - chooserOpenedAtMs;
+    if (gap < 260) {
+      NanaCore.logUxFriction?.('guard_reject', 'reply_chooser_guard', { target: 'back', gapMs: gap, minGapMs: 260 });
+      return;
+    }
     window.closeReplyChooser();
   }, { instant: true });
   return ov;
@@ -3142,6 +3194,7 @@ function refreshBulletinPhotoHistoryIfNeeded(force = false) {
       if (state.isPhotoScreensaverActive) {
         syncActiveScreensaverWithBulletin(false);
       }
+      syncChatPhotoBrowserOnHistoryUpdate?.();
     },
     () => { deepPhotoFetchInFlight = false; },
     { onlyOnce: true }
@@ -3703,3 +3756,203 @@ hooks.updateScreensaverBrightness = () => {
     NanaCore.applyScreenBrightness?.(getEffectiveScreensaverBrightness(), true);
   }
 };
+
+// --- 8. FAMILY CHAT 50-PHOTO BROWSER (WITH 60s INACTIVITY AUTO-CLOSE) ---
+const PHOTO_BROWSER_IDLE_MS = 60000;
+let photoBrowserPhotos = [];
+let photoBrowserIdx = 0;
+let photoBrowserIdleTimer = null;
+
+function resetPhotoBrowserIdleTimer() {
+  clearTimeout(photoBrowserIdleTimer);
+  photoBrowserIdleTimer = null;
+  const ov = $('chat-photo-browser-overlay');
+  if (!ov || ov.style.display !== 'flex') return;
+  window.wakeScreenAndResetDimTimer?.();
+  photoBrowserIdleTimer = setTimeout(() => {
+    window.closeChatPhotoBrowser?.();
+  }, PHOTO_BROWSER_IDLE_MS);
+}
+
+function renderChatPhotoBrowserSlide() {
+  const ov = $('chat-photo-browser-overlay');
+  if (!ov || ov.style.display !== 'flex') return;
+  const counterEl = $('cpb-counter');
+  const subEl = $('cpb-sub');
+  const imgEl = $('cpb-img');
+  const capEl = $('cpb-caption');
+  const prevBtn = $('cpb-prev-btn');
+  const nextBtn = $('cpb-next-btn');
+  if (!counterEl || !subEl || !imgEl || !capEl || !prevBtn || !nextBtn) return;
+
+  if (!photoBrowserPhotos.length) {
+    counterEl.textContent = '🖼️ Family Photos';
+    subEl.textContent = 'No photos sent in Family Chat yet';
+    imgEl.style.display = 'none';
+    imgEl.removeAttribute('src');
+    capEl.textContent = 'When family members send photos, the last 50 will appear here.';
+    capEl.style.display = 'block';
+    prevBtn.disabled = true;
+    nextBtn.disabled = true;
+    return;
+  }
+
+  photoBrowserIdx = Math.max(0, Math.min(photoBrowserIdx, photoBrowserPhotos.length - 1));
+  const item = photoBrowserPhotos[photoBrowserIdx];
+  const isNewest = photoBrowserIdx === 0;
+  counterEl.textContent = `🖼️ Photo ${photoBrowserIdx + 1} of ${photoBrowserPhotos.length}${isNewest ? ' (Newest)' : ''}`;
+
+  const sender = String(item.author || 'Family').trim();
+  let dateLabel = '';
+  if (item.timestamp) {
+    try {
+      const d = new Date(Number(item.timestamp));
+      dateLabel = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' • ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch (_) {}
+  }
+  subEl.textContent = dateLabel ? `From ${sender} • ${dateLabel}` : `From ${sender}`;
+
+  const cleanCap = String(item.text || '').replace(/^📷\s*Photo$/i, '').trim();
+  if (cleanCap) {
+    capEl.textContent = cleanCap;
+    capEl.style.display = 'block';
+  } else {
+    capEl.textContent = '';
+    capEl.style.display = 'none';
+  }
+
+  prevBtn.disabled = (photoBrowserIdx <= 0);
+  nextBtn.disabled = (photoBrowserIdx >= photoBrowserPhotos.length - 1);
+
+  imgEl.style.display = 'block';
+  delete imgEl.dataset.cpbRetried;
+  const direct = resolveChatPhotoUrl(item);
+  const legacyFid = item.fileId || item.photoFileId || item.telegramFileId;
+  imgEl.onerror = () => {
+    if (legacyFid && !imgEl.dataset.cpbRetried) {
+      imgEl.dataset.cpbRetried = '1';
+      loadLegacyPhotoIntoImg(legacyFid, imgEl);
+    }
+  };
+  if (direct) {
+    imgEl.src = direct;
+  } else if (legacyFid) {
+    imgEl.removeAttribute('src');
+    loadLegacyPhotoIntoImg(legacyFid, imgEl);
+  } else {
+    imgEl.removeAttribute('src');
+  }
+}
+
+function syncChatPhotoBrowserOnHistoryUpdate() {
+  const ov = $('chat-photo-browser-overlay');
+  if (!ov || ov.style.display !== 'flex') return;
+  const curKey = photoBrowserPhotos[photoBrowserIdx]?.key;
+  const fresh = getAllBulletinPhotos().slice(0, 50);
+  photoBrowserPhotos = fresh;
+  if (curKey) {
+    const found = fresh.findIndex(p => p.key === curKey);
+    if (found >= 0) photoBrowserIdx = found;
+  }
+  renderChatPhotoBrowserSlide();
+}
+
+function ensureChatPhotoBrowserOverlay() {
+  let ov = $('chat-photo-browser-overlay');
+  if (ov) return ov;
+  ov = document.createElement('div');
+  ov.id = 'chat-photo-browser-overlay';
+  ov.setAttribute('oncontextmenu', 'return false;');
+  ov.innerHTML = `
+    <div class="cpb-header">
+      <div class="cpb-meta">
+        <div id="cpb-counter" class="cpb-counter">🖼️ Photo 1 of 1</div>
+        <div id="cpb-sub" class="cpb-sub">From Family</div>
+      </div>
+      <button type="button" id="cpb-close-btn" class="cpb-close-btn">✖ Close</button>
+    </div>
+    <div id="cpb-stage" class="cpb-stage">
+      <img id="cpb-img" class="cpb-img" alt="Family Chat Photo" referrerpolicy="no-referrer" />
+      <div id="cpb-caption" class="cpb-caption" style="display:none;"></div>
+    </div>
+    <div class="cpb-nav-row">
+      <button type="button" id="cpb-prev-btn" class="cpb-nav-btn">⬅️ Newer</button>
+      <button type="button" id="cpb-next-btn" class="cpb-nav-btn">Older ➡️</button>
+    </div>
+  `;
+  document.body.appendChild(ov);
+
+  ov.addEventListener('pointerdown', () => resetPhotoBrowserIdleTimer(), { passive: true });
+
+  NanaCore.bindFeatherTap($('cpb-close-btn'), () => {
+    window.closeChatPhotoBrowser();
+  }, { instant: true });
+
+  NanaCore.bindFeatherTap($('cpb-prev-btn'), () => {
+    resetPhotoBrowserIdleTimer();
+    if (photoBrowserIdx > 0) {
+      photoBrowserIdx -= 1;
+      renderChatPhotoBrowserSlide();
+    }
+  }, { instant: true });
+
+  NanaCore.bindFeatherTap($('cpb-next-btn'), () => {
+    resetPhotoBrowserIdleTimer();
+    if (photoBrowserIdx < photoBrowserPhotos.length - 1) {
+      photoBrowserIdx += 1;
+      renderChatPhotoBrowserSlide();
+    }
+  }, { instant: true });
+
+  // Horizontal swipe support on the photo stage
+  const stage = $('cpb-stage');
+  let swipeStart = null;
+  stage?.addEventListener('pointerdown', (ev) => {
+    if (ev.isPrimary === false) return;
+    swipeStart = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
+  }, { passive: true });
+  stage?.addEventListener('pointerup', (ev) => {
+    if (!swipeStart || ev.pointerId !== swipeStart.id) return;
+    const dx = ev.clientX - swipeStart.x;
+    const dy = ev.clientY - swipeStart.y;
+    swipeStart = null;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      resetPhotoBrowserIdleTimer();
+      if (dx < 0 && photoBrowserIdx < photoBrowserPhotos.length - 1) {
+        photoBrowserIdx += 1;
+        renderChatPhotoBrowserSlide();
+      } else if (dx > 0 && photoBrowserIdx > 0) {
+        photoBrowserIdx -= 1;
+        renderChatPhotoBrowserSlide();
+      }
+    }
+  }, { passive: true });
+  stage?.addEventListener('pointercancel', () => { swipeStart = null; }, { passive: true });
+
+  return ov;
+}
+
+window.openChatPhotoBrowser = () => {
+  refreshBulletinPhotoHistoryIfNeeded(false);
+  photoBrowserPhotos = getAllBulletinPhotos().slice(0, 50);
+  photoBrowserIdx = 0;
+  const ov = ensureChatPhotoBrowserOverlay();
+  ov.style.display = 'flex';
+  renderChatPhotoBrowserSlide();
+  resetPhotoBrowserIdleTimer();
+};
+
+window.closeChatPhotoBrowser = () => {
+  clearTimeout(photoBrowserIdleTimer);
+  photoBrowserIdleTimer = null;
+  const ov = $('chat-photo-browser-overlay');
+  if (ov) ov.style.display = 'none';
+  window.wakeScreenAndResetDimTimer?.();
+};
+
+const openPhotoBrowserBtn = $('nana-open-photo-browser-btn');
+if (openPhotoBrowserBtn) {
+  openPhotoBrowserBtn.onclick = null;
+  openPhotoBrowserBtn.removeAttribute('onclick');
+  NanaCore.bindFeatherTap(openPhotoBrowserBtn, () => window.openChatPhotoBrowser(), { instant: true });
+}

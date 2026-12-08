@@ -7,10 +7,10 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="nanaphone-page-version" content="2.9.13">
+  <meta name="nanaphone-page-version" content="2.9.16">
   <link rel="icon" href="data:,">
   <script>
-    window.__NANA_PAGE_VERSION = "2.9.13";
+    window.__NANA_PAGE_VERSION = "2.9.16";
     (function () {
       function ok() {
         var sv = (getComputedStyle(document.documentElement).getPropertyValue('--nana-styles-version') || '').replace(/["'\s]/g, '');
@@ -36,7 +36,7 @@
   <title>NanaPhone Portal</title>
   <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
   <script defer crossorigin src="https://unpkg.com/@daily-co/daily-js"></script>
-  <link rel="stylesheet" href="styles.css?v=2.9.13">
+  <link rel="stylesheet" href="styles.css?v=2.9.16">
   <link rel="stylesheet" href="games/spider-solitaire.css?v=2.9.8">
 </head>
 <body>
@@ -126,6 +126,10 @@
         <button class="nav-pill-btn patience-pill-x" onclick="switchNanaMainTab('patience')">🕷️ Patience</button>
       </div>
       <div id="tg-send-status" style="font-size:0.95rem;color:#4ade80;font-weight:800;">🟢 Connected to Family Group</div>
+    </div>
+    <div id="chat-photos-bar" class="chat-photos-bar">
+      <span style="font-size:0.95rem;color:var(--text-muted);font-weight:700;">💬 Scroll to read messages</span>
+      <button type="button" id="nana-open-photo-browser-btn" class="chat-photos-btn" onclick="openChatPhotoBrowser()">🖼️ Family Photos</button>
     </div>
     <div id="bulletin-posts-container" class="tg-chat-feed" onscroll="handleChatScroll(this)"></div>
     <div class="tg-composer-area">
@@ -665,13 +669,13 @@
     </div>
   </div>
 
-  <script type="module" src="nana-core.js?v=2.9.13"></script>
-  <script type="module" src="nana-settings.js?v=2.9.13"></script>
-  <script type="module" src="nana-chat.js?v=2.9.13"></script>
-  <script type="module" src="nana-video.js?v=2.9.13"></script>
-  <script type="module" src="nana-popups.js?v=2.9.13"></script>
-  <script type="module" src="nana-telemetry.js?v=2.9.13"></script>
-  <script type="module" src="nana-members.js?v=2.9.13"></script>
-  <script type="module" src="app.js?v=2.9.13"></script>
+  <script type="module" src="nana-core.js?v=2.9.16"></script>
+  <script type="module" src="nana-settings.js?v=2.9.16"></script>
+  <script type="module" src="nana-chat.js?v=2.9.16"></script>
+  <script type="module" src="nana-video.js?v=2.9.16"></script>
+  <script type="module" src="nana-popups.js?v=2.9.16"></script>
+  <script type="module" src="nana-telemetry.js?v=2.9.16"></script>
+  <script type="module" src="nana-members.js?v=2.9.16"></script>
+  <script type="module" src="app.js?v=2.9.16"></script>
 </body>
 </html>
