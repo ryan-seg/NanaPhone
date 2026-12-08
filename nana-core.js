@@ -1,7 +1,7 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.17";
+export const APP_VERSION = "2.9.18";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast };
@@ -286,7 +286,7 @@ export const settings = {
   photoScreensaverMaxPhotos: 20, photoScreensaverSource: 'both', photoScreensaverOrder: 'recent_plus_shuffle',
   eveningCalmEnabled: true, eveningCalmStartHour: 16, eveningCalmEndHour: 21,
   eveningCalmWarmTint: true, eveningCalmAlbumsBias: true,
-  restlessnessAlertsEnabled: true, restlessnessEveningOnly: true,
+  restlessnessAlertsEnabled: true, restlessnessEveningOnly: false,
   restlessnessThreshold: 3, restlessnessWindowMin: 15, restlessnessCooldownMin: 45,
   patienceRelaxedDeal: true, patienceAutoHint: true, patienceUnlockMode: '1_only',
   patienceHintBehavior: 'stay', patienceHintAutoMoveCount: 3,
@@ -371,7 +371,8 @@ export const hooks = {
   cancelPatienceInteraction: null,
   onPatienceGameStarted: null,
   onPatienceStatsEvent: null,
-  reportNanaRestlessnessEvent: null
+  reportNanaRestlessnessEvent: null,
+  resetNanaRestlessnessCalls: null
 };
 
 export const isLowPowerMode = () => {
