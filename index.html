@@ -7,10 +7,10 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="nanaphone-page-version" content="2.9.16">
+  <meta name="nanaphone-page-version" content="2.9.17">
   <link rel="icon" href="data:,">
   <script>
-    window.__NANA_PAGE_VERSION = "2.9.16";
+    window.__NANA_PAGE_VERSION = "2.9.17";
     (function () {
       function ok() {
         var sv = (getComputedStyle(document.documentElement).getPropertyValue('--nana-styles-version') || '').replace(/["'\s]/g, '');
@@ -36,7 +36,7 @@
   <title>NanaPhone Portal</title>
   <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
   <script defer crossorigin src="https://unpkg.com/@daily-co/daily-js"></script>
-  <link rel="stylesheet" href="styles.css?v=2.9.16">
+  <link rel="stylesheet" href="styles.css?v=2.9.17">
   <link rel="stylesheet" href="games/spider-solitaire.css?v=2.9.8">
 </head>
 <body>
@@ -61,7 +61,6 @@
       <div id="pin-keypad-grid" class="keypad-grid"></div>
     </div>
     <div id="admin-actions-section" class="admin-actions-box">
-      <div id="gear-settings-mount" style="width:100%;"></div>
       <div class="admin-grid-2col">
         <button class="admin-action-btn" style="background:#059669;color:#fff;" onclick="adminExecuteAction('update_apk')">⬇️ Update APK (nanaphone.apk)</button>
         <button class="admin-action-btn" style="background:#0d9488;color:#fff;" onclick="adminExecuteAction('update_web')">🔄 Reload Web UI & Cache</button>
@@ -71,7 +70,8 @@
         <button class="admin-action-btn" style="background:#d97706;color:#000;" onclick="adminExecuteAction('launcher')">🏠 Lenovo Launcher</button>
       </div>
       <button id="admin-toggle-telemetry-btn" class="admin-action-btn" style="width:100%;background:#475569;color:#fff;font-size:1.05rem;margin-bottom:6px;" onclick="toggleTelemetryPauseMode()">⏸️ Pause Status Updates (2h Test Mode)</button>
-      <button class="admin-action-btn" style="width:100%;background:#22c55e;color:#000;font-size:1.3rem;" onclick="adminExecuteAction('relock')">🔒 Re-Lock Kiosk & Close Menu</button>
+      <button class="admin-action-btn" style="width:100%;background:#22c55e;color:#000;font-size:1.3rem;margin-bottom:10px;" onclick="adminExecuteAction('relock')">🔒 Re-Lock Kiosk & Close Menu</button>
+      <div id="gear-settings-mount" style="width:100%;"></div>
     </div>
   </div>
 
@@ -669,13 +669,13 @@
     </div>
   </div>
 
-  <script type="module" src="nana-core.js?v=2.9.16"></script>
-  <script type="module" src="nana-settings.js?v=2.9.16"></script>
-  <script type="module" src="nana-chat.js?v=2.9.16"></script>
-  <script type="module" src="nana-video.js?v=2.9.16"></script>
-  <script type="module" src="nana-popups.js?v=2.9.16"></script>
-  <script type="module" src="nana-telemetry.js?v=2.9.16"></script>
-  <script type="module" src="nana-members.js?v=2.9.16"></script>
-  <script type="module" src="app.js?v=2.9.16"></script>
+  <script type="module" src="nana-core.js?v=2.9.17"></script>
+  <script type="module" src="nana-settings.js?v=2.9.17"></script>
+  <script type="module" src="nana-chat.js?v=2.9.17"></script>
+  <script type="module" src="nana-video.js?v=2.9.17"></script>
+  <script type="module" src="nana-popups.js?v=2.9.17"></script>
+  <script type="module" src="nana-telemetry.js?v=2.9.17"></script>
+  <script type="module" src="nana-members.js?v=2.9.17"></script>
+  <script type="module" src="app.js?v=2.9.17"></script>
 </body>
 </html>

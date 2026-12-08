@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.16";
+} from "./nana-core.js?v=2.9.17";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -2224,12 +2224,18 @@ function renderRyanUxFrictionAndHelper() {
   card.innerHTML = `
     <div class="settings-label"><span>🛟 Remote Helper Actions</span><span id="lbl-remote-assist-status" style="font-size:0.84rem;color:#38bdf8;"></span></div>
     <div class="settings-sub" style="margin-bottom:6px;">Safe one-tap assists if Nana gets stuck in a menu or needs a voice note played.</div>
-    <div class="opt-row" style="margin-bottom:12px;">
+    <div class="opt-row" style="margin-bottom:8px;">
       <button type="button" class="opt-btn" onclick="sendRemoteHelperAction('go_home', 'Go Home')">🏠 Go Home</button>
       <button type="button" class="opt-btn" onclick="sendRemoteHelperAction('close_popups', 'Close Keyboard/Popups')">⌨️ Close KB/Popups</button>
       <button type="button" class="opt-btn" onclick="sendRemoteHelperAction('play_latest_voice', 'Play Latest Voice Note')">🔊 Play Latest Voice</button>
       <button type="button" class="opt-btn" onclick="sendRemoteHelperAction('stop_media', 'Stop Radio/Video')">⏹️ Stop Media</button>
       <button type="button" class="opt-btn" onclick="sendRemoteHelperAction('wake_screen', 'Wake Screen')">💡 Wake Screen</button>
+    </div>
+    <div class="settings-sub" style="margin-bottom:5px;">🔧 Remote Tablet / Kiosk Controls (unlocks kiosk for 5 mins):</div>
+    <div class="opt-row" style="margin-bottom:12px;">
+      <button type="button" class="opt-btn" style="background:#d97706;border-color:#fde047;color:#000;font-weight:800;" onclick="if(confirm('Unlock kiosk for 5 mins and open Lenovo Launcher on Nana\\x27s tablet?')) sendRemoteHelperAction('open_launcher', 'Lenovo Launcher')">🏠 Launch Lenovo Launcher</button>
+      <button type="button" class="opt-btn" style="background:#2563eb;border-color:#93c5fd;color:#fff;" onclick="if(confirm('Unlock kiosk for 5 mins and open Android Settings on Nana\\x27s tablet?')) sendRemoteHelperAction('open_android_settings', 'Android Settings')">⚙️ Android Settings</button>
+      <button type="button" class="opt-btn" style="background:#16a34a;border-color:#86efac;color:#fff;" onclick="sendRemoteHelperAction('relock_kiosk', 'Re-Lock Kiosk')">🔒 Re-Lock Kiosk</button>
     </div>
 
     <div class="settings-label" style="margin-top:4px;"><span>🕵️ Passive Friction &amp; Guard Rejections (${entries.length})</span><button type="button" class="opt-btn" style="flex:0;padding:4px 10px;font-size:0.8rem;background:#334155;" onclick="clearUxFrictionLog()">🧹 Clear</button></div>
