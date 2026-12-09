@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.19";
+} from "./nana-core.js?v=2.9.20";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -660,6 +660,7 @@ export function updateBulletinTickerVisibility() {
     badge.innerText = unreadCount > 9 ? '9+' : `${unreadCount} NEW`;
     badge.style.display = hasUnread ? 'inline-block' : 'none';
   }
+  updateStickyUnreadBar();
 }
 hooks.updateBulletinTicker = updateBulletinTickerVisibility;
 
@@ -901,6 +902,60 @@ function scheduleNanaScrollPhotoUpdate(feedEl = $('bulletin-posts-container')) {
   });
 }
 
+function updateStickyUnreadBar(feedEl = $('bulletin-posts-container')) {
+  const bar = $('chat-sticky-unread-bar');
+  const modal = $('bulletin-modal');
+  if (!bar) return;
+  if (!feedEl || !modal || modal.style.display !== 'flex' || modal.classList.contains('kb-fullscreen')) {
+    bar.style.display = 'none';
+    return;
+  }
+  const unreadCount = Object.values(state.bulletinSnap || {}).filter(p => isMessageUnreadByNana(p)).length;
+  const target = $('first-unread-divider') || feedEl.querySelector('.tg-bubble.unread-msg');
+  if (!unreadCount || !target) {
+    bar.style.display = 'none';
+    return;
+  }
+  const feedRect = feedEl.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  if (!feedRect || feedRect.height <= 0) {
+    bar.style.display = 'none';
+    return;
+  }
+  // Show sticky bar whenever the unread divider is below the visible bottom of the chat viewport
+  const isUnreadBelow = targetRect.top > (feedRect.bottom - 12);
+  if (isUnreadBelow) {
+    bar.textContent = `⬇️ ${unreadCount} NEW UNREAD ${unreadCount === 1 ? 'MESSAGE' : 'MESSAGES'} BELOW — Tap to jump down ⬇️`;
+    bar.style.display = 'block';
+  } else {
+    bar.style.display = 'none';
+  }
+}
+
+window.jumpToUnreadMessages = () => {
+  const feed = $('bulletin-posts-container');
+  if (!feed) return;
+  const target = $('first-unread-divider') || feed.querySelector('.tg-bubble.unread-msg');
+  if (target) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else {
+    feed.scrollTo({ top: feed.scrollHeight, behavior: 'smooth' });
+  }
+  window.wakeScreenAndResetDimTimer?.();
+  setTimeout(() => {
+    setupNanaChatReadObserver();
+    window.handleChatScroll(feed);
+    updateStickyUnreadBar(feed);
+  }, 350);
+};
+
+const stickyUnreadBtn = $('chat-sticky-unread-bar');
+if (stickyUnreadBtn) {
+  stickyUnreadBtn.onclick = null;
+  stickyUnreadBtn.removeAttribute('onclick');
+  NanaCore.bindFeatherTap(stickyUnreadBtn, () => window.jumpToUnreadMessages(), { instant: true });
+}
+
 window.handleChatScroll = (el) => {
   if (role === 'nana' && el && !$('bulletin-modal')?.classList.contains('kb-fullscreen')) {
     savedChatScrollTop = el.scrollTop;
@@ -918,6 +973,7 @@ window.handleChatScroll = (el) => {
       }
     });
   }
+  updateStickyUnreadBar(el);
 };
 
 // Auto-correct the last completed word (de-stuttering tremor doubles & splitting run-togethers) when Nana presses Space or Send
@@ -1373,6 +1429,7 @@ export function renderBulletinFeed(forceInitialScroll = false) {
       setTimeout(() => {
         setupNanaChatReadObserver();
         scheduleNanaScrollPhotoUpdate(container);
+        updateStickyUnreadBar(container);
       }, 60);
     }
   }
@@ -1412,6 +1469,7 @@ function syncUnreadMarkersInPlace() {
   });
   if (!Object.values(state.bulletinSnap).some(p => isMessageUnreadByNana(p))) $('first-unread-divider')?.remove();
   updateBulletinTickerVisibility();
+  updateStickyUnreadBar();
 }
 
 onValue(query(refs.bulletin, limitToLast(40)), snap => {

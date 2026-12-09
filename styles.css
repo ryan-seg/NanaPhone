@@ -1,5 +1,5 @@
 :root {
-  --nana-styles-version: "2.9.19";
+  --nana-styles-version: "2.9.20";
   --bg-main: #090d16; --bg-panel: #17212b; --bg-card: #1e293b; --bg-nameplate: #0f172a;
   --text-main: #ffffff; --text-accent: #fef08a; --text-muted: #cbd5e1;
   --border-main: #94a3b8; --border-accent: #facc15;
@@ -369,7 +369,10 @@ body.theme-black-cream .todays-call-pill { background: #fff; border-color: #000;
 .chat-photos-btn:disabled { opacity: 0.45; cursor: default; }
 body.theme-black-cream .chat-photos-bar { background: #f3e8c8; border-bottom-color: #000; }
 body.theme-black-cream .chat-photos-btn { background: #1e3a8a; color: #fff; border-color: #000; }
-#bulletin-modal.kb-fullscreen .chat-photos-bar { display: none !important; }
+.chat-sticky-unread-bar { display: none; width: calc(100% - 28px); margin: 4px 14px 6px 14px; background: #dc2626; color: #ff0; border: 4px solid #fff; border-radius: 16px; padding: 11px 16px; font-size: clamp(1.15rem, 2vw, 1.55rem); font-weight: 900; text-align: center; cursor: pointer; flex-shrink: 0; touch-action: none; box-shadow: 0 -4px 16px rgba(0,0,0,0.45); animation: pulseMissed 1.5s infinite; }
+body.role-family .chat-sticky-unread-bar { font-size: 0.98rem; padding: 8px 14px; border-width: 2px; border-radius: 12px; }
+#bulletin-modal.kb-fullscreen .chat-photos-bar,
+#bulletin-modal.kb-fullscreen .chat-sticky-unread-bar { display: none !important; }
 #bulletin-modal.kb-fullscreen #bulletin-posts-container { display: none !important; }
 #bulletin-modal.kb-fullscreen .tg-composer-area { padding-bottom: 6px; border-top: none; }
 #bulletin-modal.kb-fullscreen .tg-flashing-cursor { display: inline-block; }

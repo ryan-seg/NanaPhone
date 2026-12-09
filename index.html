@@ -7,10 +7,10 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="nanaphone-page-version" content="2.9.19">
+  <meta name="nanaphone-page-version" content="2.9.20">
   <link rel="icon" href="data:,">
   <script>
-    window.__NANA_PAGE_VERSION = "2.9.19";
+    window.__NANA_PAGE_VERSION = "2.9.20";
     (function () {
       function ok() {
         var sv = (getComputedStyle(document.documentElement).getPropertyValue('--nana-styles-version') || '').replace(/["'\s]/g, '');
@@ -36,7 +36,7 @@
   <title>NanaPhone Portal</title>
   <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
   <script defer crossorigin src="https://unpkg.com/@daily-co/daily-js"></script>
-  <link rel="stylesheet" href="styles.css?v=2.9.19">
+  <link rel="stylesheet" href="styles.css?v=2.9.20">
   <link rel="stylesheet" href="games/spider-solitaire.css?v=2.9.8">
 </head>
 <body>
@@ -132,6 +132,7 @@
       <button type="button" id="nana-open-photo-browser-btn" class="chat-photos-btn" onclick="openChatPhotoBrowser()">🖼️ Family Photos</button>
     </div>
     <div id="bulletin-posts-container" class="tg-chat-feed" onscroll="handleChatScroll(this)"></div>
+    <button type="button" id="chat-sticky-unread-bar" class="chat-sticky-unread-bar" onclick="jumpToUnreadMessages()">⬇️ NEW UNREAD MESSAGES BELOW — Tap to jump down ⬇️</button>
     <div class="tg-composer-area">
       <div class="tg-input-row">
         <input id="nana-chat-input" type="hidden" value="" />
@@ -669,13 +670,13 @@
     </div>
   </div>
 
-  <script type="module" src="nana-core.js?v=2.9.19"></script>
-  <script type="module" src="nana-settings.js?v=2.9.19"></script>
-  <script type="module" src="nana-chat.js?v=2.9.19"></script>
-  <script type="module" src="nana-video.js?v=2.9.19"></script>
-  <script type="module" src="nana-popups.js?v=2.9.19"></script>
-  <script type="module" src="nana-telemetry.js?v=2.9.19"></script>
-  <script type="module" src="nana-members.js?v=2.9.19"></script>
-  <script type="module" src="app.js?v=2.9.19"></script>
+  <script type="module" src="nana-core.js?v=2.9.20"></script>
+  <script type="module" src="nana-settings.js?v=2.9.20"></script>
+  <script type="module" src="nana-chat.js?v=2.9.20"></script>
+  <script type="module" src="nana-video.js?v=2.9.20"></script>
+  <script type="module" src="nana-popups.js?v=2.9.20"></script>
+  <script type="module" src="nana-telemetry.js?v=2.9.20"></script>
+  <script type="module" src="nana-members.js?v=2.9.20"></script>
+  <script type="module" src="app.js?v=2.9.20"></script>
 </body>
 </html>
