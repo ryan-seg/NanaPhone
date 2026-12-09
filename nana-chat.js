@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.21";
+} from "./nana-core.js?v=2.9.22";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -667,7 +667,7 @@ function setupNanaChatReadObserver() {
   feed.querySelectorAll('.tg-bubble[data-msg-key]').forEach(el => {
     const key = el.dataset.msgKey;
     const msg = key ? state.bulletinSnap[key] : null;
-    if (key && msg && !isVoiceMessageItem(msg) && !isVideoChatItem(msg) && isMessageUnreadByNana(msg)) {
+    if (key && msg && !isVoiceMessageItem(msg) && isMessageUnreadByNana(msg)) {
       chatIntersectionObserver.observe(el);
     }
   });
@@ -987,7 +987,7 @@ window.handleChatScroll = (el) => {
       const key = bubble.dataset.msgKey;
       const msg = key ? state.bulletinSnap[key] : null;
       if (!msg) return;
-      if ((isVoiceMessageItem(msg) && settings.voiceMessagingEnabled !== false) || isVideoChatItem(msg)) return;
+      if (isVoiceMessageItem(msg) && settings.voiceMessagingEnabled !== false) return;
       const r = bubble.getBoundingClientRect();
       const visibleHeight = Math.min(r.bottom, feedRect.bottom) - Math.max(r.top, feedRect.top);
       if (visibleHeight >= Math.min(r.height * 0.55, feedRect.height * 0.5)) {
@@ -1416,9 +1416,13 @@ export function renderBulletinFeed(forceInitialScroll = false) {
             const wt = new Date(item.watchedByNanaAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             rc.className = 'tg-read-receipt read';
             rc.textContent = `🎬 Watched by Nana (${wt})`;
+          } else if (!isUnread) {
+            const rt = item.readByNanaAt ? new Date(item.readByNanaAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+            rc.className = 'tg-read-receipt read';
+            rc.textContent = rt ? `👁️ Seen by Nana (${rt})` : '👁️ Seen by Nana';
           } else {
             rc.className = 'tg-read-receipt unread';
-            rc.textContent = '⏳ Not watched by Nana yet';
+            rc.textContent = '⏳ Not seen by Nana yet';
           }
         } else if (!isUnread) {
           const readTime = item.readByNanaAt ? new Date(item.readByNanaAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
@@ -2826,17 +2830,17 @@ if (role === 'nana') {
   ensureVoiceMessagingUI();
 }
 
-// --- 6. TELEGRAM GROUP VIDEO PLAYBACK IN FAMILY CHAT ---
+// --- 6. TELEGRAM GROUP INLINE VIDEO PLAYBACK IN FAMILY CHAT ---
 const chatVideoBlobCache = new Map();
+const chatVideoInFlight = new Map();
+let activeInlineChatVideoEl = null;
 let chatVideoCallWatchInterval = null;
 let lastChatVideoWakeMs = 0;
 let chatVideoPlayReqId = 0;
 let localFamilyChatVideoVol = 80;
 
 NanaCore.isChatVideoActivelyPlaying = () => {
-  const ov = $('nana-chat-video-overlay');
-  const vid = $('nana-chat-video-el');
-  return !!(ov && ov.style.display === 'flex' && vid && !vid.paused && !vid.ended);
+  return !!(activeInlineChatVideoEl && !activeInlineChatVideoEl.paused && !activeInlineChatVideoEl.ended);
 };
 
 if (role === 'nana') {
@@ -2853,10 +2857,9 @@ function isVideoChatItem(item) {
 function syncChatVideoVolume() {
   const rawVol = role === 'nana' ? (Number(settings.videoVolume) || 80) : localFamilyChatVideoVol;
   const vol = Math.max(10, Math.min(100, rawVol));
-  const lbl = $('nana-chat-video-vol-lbl');
-  if (lbl) lbl.innerText = `${vol}%`;
-  const vid = $('nana-chat-video-el');
-  if (vid) vid.volume = Math.min(1.0, Math.max(0.1, vol / 100));
+  const scaled = Math.min(1.0, Math.max(0.1, vol / 100));
+  if (activeInlineChatVideoEl) activeInlineChatVideoEl.volume = scaled;
+  document.querySelectorAll('.nana-chat-inline-video').forEach(v => { v.volume = scaled; });
 }
 
 window.stepChatVideoVolume = (delta) => {
@@ -2872,50 +2875,79 @@ function findChatVideoCardEl(msgKey) {
   return Array.from(document.querySelectorAll('.nana-chat-video-card')).find(el => el.dataset.vidKey === msgKey) || null;
 }
 
-function bindChatVideoCardHandlers(rootEl, msgKey) {
-  if (!rootEl) return;
-  const playBtn = rootEl.querySelector('[data-vid-action="play"]');
-  if (playBtn) playBtn.onclick = () => window.toggleChatVideoMessage(msgKey);
-}
-
-function ensureChatVideoOverlay() {
-  if ($('nana-chat-video-overlay')) return $('nana-chat-video-overlay');
-  const ov = document.createElement('div');
-  ov.id = 'nana-chat-video-overlay';
-  ov.style.cssText = 'display:none;position:fixed;inset:0;z-index:9998;background:#020617;flex-direction:column;justify-content:space-between;padding:14px;box-sizing:border-box;';
-  ov.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-      <div id="nana-chat-video-title" style="font-size:1.25rem;font-weight:900;color:#fef08a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📹 Family Video</div>
-      <button type="button" onclick="closeChatVideoOverlay()" style="padding:12px 20px;border-radius:14px;border:2px solid #f87171;background:#991b1b;color:#fff;font-size:1.2rem;font-weight:900;cursor:pointer;flex-shrink:0;">✕ Close</button>
-    </div>
-    <div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:0;margin:10px 0;">
-      <video id="nana-chat-video-el" controls autoplay playsinline style="width:100%;height:100%;max-height:70vh;border-radius:14px;background:#000;"></video>
-    </div>
-    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;">
-      <button type="button" class="vol-step-btn" onclick="stepChatVideoVolume(-15)">🔉 Quieter</button>
-      <span id="nana-chat-video-vol-lbl" style="font-size:1.2rem;font-weight:900;color:#38bdf8;min-width:52px;text-align:center;">80%</span>
-      <button type="button" class="vol-step-btn" style="background:#0284c7;" onclick="stepChatVideoVolume(15)">🔊 Louder</button>
-      <button type="button" onclick="closeChatVideoOverlay()" style="flex:1;min-width:190px;padding:16px 20px;border-radius:16px;border:3px solid #fff;background:#dc2626;color:#fff;font-size:1.35rem;font-weight:900;cursor:pointer;">⬅️ Back to Family Chat</button>
-    </div>
-  `;
-  document.body.appendChild(ov);
-  return ov;
+function stopActiveInlineChatVideo(resetTime = false) {
+  clearInterval(chatVideoCallWatchInterval);
+  chatVideoCallWatchInterval = null;
+  if (activeInlineChatVideoEl) {
+    const vid = activeInlineChatVideoEl;
+    activeInlineChatVideoEl = null;
+    try { vid.pause(); } catch (_) {}
+    if (resetTime) {
+      try { vid.currentTime = 0; } catch (_) {}
+    }
+    const stage = vid.closest('.nana-chat-video-stage');
+    if (stage) stage.classList.remove('is-playing');
+  }
 }
 
 window.closeChatVideoOverlay = () => {
   chatVideoPlayReqId++;
-  clearInterval(chatVideoCallWatchInterval);
-  chatVideoCallWatchInterval = null;
-  const vid = $('nana-chat-video-el');
-  if (vid) {
-    try { vid.pause(); } catch (_) {}
-    vid.removeAttribute('src');
-    try { vid.load(); } catch (_) {}
-  }
-  const ov = $('nana-chat-video-overlay');
-  if (ov) ov.style.display = 'none';
+  stopActiveInlineChatVideo(false);
   window.wakeScreenAndResetDimTimer?.();
 };
+
+async function fetchChatVideoBlobUrl(fileId) {
+  if (!fileId) return null;
+  const cached = chatVideoBlobCache.get(fileId);
+  if (cached) return cached;
+  if (chatVideoInFlight.has(fileId)) return chatVideoInFlight.get(fileId);
+
+  const p = (async () => {
+    const proxyUrl = `${CONFIG.googleScriptUrl}?action=get_media&fileId=${encodeURIComponent(fileId)}&secret=${encodeURIComponent(SERVICE_TOKEN)}`;
+    const res = await fetch(proxyUrl);
+    const data = await res.json();
+    if (!data?.ok) {
+      const err = new Error(data?.tooLarge
+        ? '⚠️ Video too large (>20 MB) — ask family to send a shorter clip'
+        : `⚠️ ${data?.error || 'Could not load video'}`);
+      err.userMessage = err.message;
+      throw err;
+    }
+    let src = null;
+    if (data.base64) {
+      const bin = atob(data.base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      src = URL.createObjectURL(new Blob([bytes], { type: data.mimeType || 'video/mp4' }));
+    } else {
+      src = data.dataUrl;
+    }
+    if (!src) throw new Error('⚠️ Could not load video');
+    setBoundedBlobCache(chatVideoBlobCache, fileId, src, 5);
+    return src;
+  })().finally(() => {
+    chatVideoInFlight.delete(fileId);
+  });
+
+  chatVideoInFlight.set(fileId, p);
+  return p;
+}
+
+function bindChatVideoCardHandlers(rootEl, msgKey) {
+  if (!rootEl) return;
+  const stage = rootEl.querySelector('.nana-chat-video-stage');
+  const vid = rootEl.querySelector('.nana-chat-inline-video');
+  const item = state.bulletinSnap[msgKey];
+  if (vid && item?.videoFileId) {
+    const cachedSrc = chatVideoBlobCache.get(item.videoFileId);
+    if (cachedSrc && vid.src !== cachedSrc) {
+      vid.src = cachedSrc;
+    }
+  }
+  if (stage) {
+    NanaCore.bindFeatherTap(stage, () => window.toggleChatVideoMessage(msgKey), { instant: false, maxMovePx: 32 });
+  }
+}
 
 function buildChatVideoCardHtml(msgKey, item) {
   const durLabel = fmtVoiceDur(item.videoDurationSec);
@@ -2933,12 +2965,17 @@ function buildChatVideoCardHtml(msgKey, item) {
       ${lpMsg}${durLabel ? ` (${esc(durLabel)})` : ''}
     </div>`;
   }
-  const watched = !!item.watchedByNanaAt;
-  const btnBg = watched ? '#334155' : '#0284c7';
+  const poster = resolveChatPhotoUrl(item) || '';
+  const posterAttr = poster ? ` poster="${esc(poster)}"` : '';
+  const durSuffix = durLabel ? ` (${esc(durLabel)})` : '';
   return `<div class="nana-chat-video-card" data-vid-key="${esc(msgKey)}" style="margin:8px 0;">
-    <button type="button" data-vid-action="play" style="width:100%;padding:16px 14px;border-radius:16px;border:3px solid #fef08a;background:${btnBg};color:#fff;font-size:1.35rem;font-weight:900;cursor:pointer;">
-      ${watched ? '▶️ WATCH VIDEO AGAIN' : '▶️ PLAY FAMILY VIDEO'}${durLabel ? ` (${esc(durLabel)})` : ''}
-    </button>
+    <div class="nana-chat-video-stage" data-vid-action="play">
+      <video class="nana-chat-inline-video" playsinline preload="metadata"${posterAttr}></video>
+      <div class="nana-chat-video-tap-overlay">
+        <div class="nana-chat-video-play-badge">▶️</div>
+        <div class="nana-chat-video-hint-label">Tap video to play${durSuffix}</div>
+      </div>
+    </div>
     <div class="nana-chat-video-status" style="margin-top:4px;font-size:0.95rem;color:#cbd5e1;font-weight:700;"></div>
   </div>`;
 }
@@ -2947,7 +2984,11 @@ window.toggleChatVideoMessage = async (msgKey) => {
   const item = state.bulletinSnap[msgKey];
   const card = findChatVideoCardEl(msgKey);
   if (!item || !card) return;
+  const stage = card.querySelector('.nana-chat-video-stage');
+  const vid = card.querySelector('.nana-chat-inline-video');
+  const hintEl = card.querySelector('.nana-chat-video-hint-label');
   const statusEl = card.querySelector('.nana-chat-video-status');
+  if (!stage || !vid) return;
 
   if (role === 'nana' && NanaCore.isVideoBlockedByLowPower?.()) {
     if (statusEl) statusEl.textContent = state.isTabletUnplugged ? '🔌 Low Power Mode — plug in charger to watch videos' : '🔋 Low Power Mode is active';
@@ -2957,57 +2998,48 @@ window.toggleChatVideoMessage = async (msgKey) => {
     return;
   }
 
+  // If this inline video is currently playing, tapping pauses it
+  if (activeInlineChatVideoEl === vid && !vid.paused && !vid.ended) {
+    stopActiveInlineChatVideo(false);
+    if (hintEl) hintEl.textContent = 'Tap video to continue';
+    return;
+  }
+
   const reqId = ++chatVideoPlayReqId;
+  stopActiveInlineChatVideo(false);
   pauseActiveChatVoiceMessage?.();
   window.stopRadioAndSync?.(false);
   hooks.pauseVideo?.('chat_video');
   window.wakeScreenAndResetDimTimer?.();
 
   try {
-    if (statusEl) statusEl.textContent = '⏳ Loading video...';
     let src = chatVideoBlobCache.get(item.videoFileId);
     if (!src) {
-      const proxyUrl = `${CONFIG.googleScriptUrl}?action=get_media&fileId=${encodeURIComponent(item.videoFileId)}&secret=${encodeURIComponent(SERVICE_TOKEN)}`;
-      const res = await fetch(proxyUrl);
-      const data = await res.json();
-      if (reqId !== chatVideoPlayReqId || $('bulletin-modal')?.style.display !== 'flex' || (state.currentState && state.currentState !== 'idle')) {
-        if (statusEl) statusEl.textContent = '';
-        return;
-      }
-      if (!data?.ok) {
-        if (statusEl) statusEl.textContent = data?.tooLarge
-          ? '⚠️ Video too large (>20 MB) — ask family to send a shorter clip'
-          : `⚠️ ${data?.error || 'Could not load video'}`;
-        return;
-      }
-      if (data.base64) {
-        const bin = atob(data.base64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        src = URL.createObjectURL(new Blob([bytes], { type: data.mimeType || 'video/mp4' }));
-      } else {
-        src = data.dataUrl;
-      }
-      if (!src) throw new Error('No video data');
-      setBoundedBlobCache(chatVideoBlobCache, item.videoFileId, src, 3);
+      if (hintEl) hintEl.textContent = '⏳ Loading video...';
+      if (statusEl) statusEl.textContent = '⏳ Loading video...';
+      src = await fetchChatVideoBlobUrl(item.videoFileId);
     }
 
-    if (reqId !== chatVideoPlayReqId || $('bulletin-modal')?.style.display !== 'flex' || (state.currentState && state.currentState !== 'idle')) {
+    if (reqId !== chatVideoPlayReqId || !vid.isConnected || $('bulletin-modal')?.style.display !== 'flex' || (state.currentState && state.currentState !== 'idle')) {
       if (statusEl) statusEl.textContent = '';
       return;
     }
     if (role === 'nana' && NanaCore.isVideoBlockedByLowPower?.()) return;
+
     if (statusEl) statusEl.textContent = '';
-    const ov = ensureChatVideoOverlay();
-    if ($('nana-chat-video-title')) {
-      $('nana-chat-video-title').innerText = `📹 From ${item.author || 'Family'}`;
+    vid.loop = false;
+    if (vid.src !== src) {
+      vid.src = src;
     }
-    ov.style.display = 'flex';
-    const vid = $('nana-chat-video-el');
+    if (vid.ended || (vid.duration && vid.currentTime >= vid.duration - 0.15)) {
+      try { vid.currentTime = 0; } catch (_) {}
+    }
+
+    activeInlineChatVideoEl = vid;
     syncChatVideoVolume();
-    vid.src = src;
 
     vid.onplay = () => {
+      stage.classList.add('is-playing');
       syncChatVideoVolume();
       window.wakeScreenAndResetDimTimer?.();
       if (role === 'nana' && !item.watchedByNanaAt) {
@@ -3022,6 +3054,11 @@ window.toggleChatVideoMessage = async (msgKey) => {
       }
     };
 
+    vid.onpause = () => {
+      stage.classList.remove('is-playing');
+      if (activeInlineChatVideoEl === vid) activeInlineChatVideoEl = null;
+    };
+
     vid.ontimeupdate = () => {
       const now = Date.now();
       if (now - lastChatVideoWakeMs >= 5000) {
@@ -3031,7 +3068,12 @@ window.toggleChatVideoMessage = async (msgKey) => {
     };
 
     vid.onended = () => {
-      window.closeChatVideoOverlay();
+      stage.classList.remove('is-playing');
+      if (activeInlineChatVideoEl === vid) activeInlineChatVideoEl = null;
+      clearInterval(chatVideoCallWatchInterval);
+      chatVideoCallWatchInterval = null;
+      try { vid.currentTime = 0; } catch (_) {}
+      if (hintEl) hintEl.textContent = '▶️ Tap to watch again';
     };
 
     clearInterval(chatVideoCallWatchInterval);
@@ -3041,11 +3083,14 @@ window.toggleChatVideoMessage = async (msgKey) => {
       }
     }, 500);
 
-    vid.play().catch(() => {});
+    await vid.play();
   } catch (err) {
     if (reqId !== chatVideoPlayReqId) return;
     console.warn('Chat video load failed:', err);
-    if (statusEl) statusEl.textContent = '⚠️ Could not load video';
+    if (activeInlineChatVideoEl === vid) activeInlineChatVideoEl = null;
+    stage.classList.remove('is-playing');
+    if (hintEl) hintEl.textContent = 'Tap video to try again';
+    if (statusEl) statusEl.textContent = err?.userMessage || '⚠️ Could not load video';
   }
 };
 
