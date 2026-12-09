@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.23";
+} from "./nana-core.js?v=2.9.24";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -543,6 +543,50 @@ export function isMessageUnreadByNana(item) {
 }
 NanaCore.isMessageUnreadByNana = isMessageUnreadByNana;
 
+function isPrivateBulletinItem(item) {
+  if (!item || typeof item !== 'object') return false;
+  if (item.isPrivate || item.private || item.directToNana || item.isDirect || item.dm) return true;
+  const scope = String(item.scope || item.chatType || item.telegramChatType || item.visibility || '').trim().toLowerCase();
+  return scope === 'private' || scope === 'dm' || scope === 'direct';
+}
+
+function canCurrentUserSeeBulletinItem(item) {
+  if (!item || typeof item !== 'object') return false;
+  if (role === 'nana') return !item.systemAlert;
+  if (!isPrivateBulletinItem(item)) return true;
+
+  const me = NanaCore.activeFamilyMember || activeFamilyMember;
+  const myId = String(me?.id || '').trim().toLowerCase();
+  const myName = String(me?.name || '').trim().toLowerCase();
+  const mySpoken = String(me?.spokenName || '').trim().toLowerCase();
+
+  if (Array.isArray(item.allowedMemberIds) && item.allowedMemberIds.some(id => String(id).trim().toLowerCase() === myId)) return true;
+  if (Array.isArray(item.visibleTo) && item.visibleTo.some(id => String(id).trim().toLowerCase() === myId)) return true;
+
+  const senderId = String(item.senderId || item.memberId || item.authorId || item.fromMemberId || '').trim().toLowerCase();
+  if (senderId) return senderId === myId;
+
+  const author = String(item.author || '').trim().toLowerCase();
+  if (author && (author === myName || author === mySpoken || author === myId)) return true;
+
+  return false;
+}
+
+function canNanaReadScreenNow() {
+  if (role !== 'nana') return false;
+  if (document.visibilityState === 'hidden') return false;
+  if (document.body.classList.contains('screen-dimmed')) return false;
+  if (state.isPhotoScreensaverActive) return false;
+  if ($('night-dimmer')?.style.display === 'flex') return false;
+  const modal = $('bulletin-modal');
+  if (!modal || modal.style.display !== 'flex' || modal.classList.contains('kb-fullscreen')) return false;
+  if ($('chat-photo-browser-overlay')?.style.display === 'flex') return false;
+  if (state.currentState && state.currentState !== 'idle') return false;
+  const idleMs = Date.now() - (Number(state.lastActivityOrCallMs) || 0);
+  if (idleMs > 90000) return false;
+  return true;
+}
+
 const photoDataUrlCache = new Map();
 function setBoundedBlobCache(cacheMap, key, val, maxEntries) {
   if (cacheMap.has(key)) {
@@ -622,7 +666,7 @@ function repositionUnreadDividerLive(feedEl = $('bulletin-posts-container')) {
 }
 
 async function markSingleMessageReadByNana(msgKey, bubbleEl) {
-  if (role !== 'nana' || !msgKey || pendingReadMarks.has(msgKey)) return;
+  if (!canNanaReadScreenNow() || !msgKey || pendingReadMarks.has(msgKey)) return;
   const item = state.bulletinSnap[msgKey];
   if (!item || !isMessageUnreadByNana(item)) return;
   pendingReadMarks.add(msgKey);
@@ -651,11 +695,11 @@ async function markSingleMessageReadByNana(msgKey, bubbleEl) {
 function setupNanaChatReadObserver() {
   if (role !== 'nana') return;
   if (chatIntersectionObserver) chatIntersectionObserver.disconnect();
-  const feed = $('bulletin-posts-container'), modal = $('bulletin-modal');
-  if (!feed || modal?.style.display !== 'flex' || modal?.classList.contains('kb-fullscreen')) return;
+  const feed = $('bulletin-posts-container');
+  if (!feed || !canNanaReadScreenNow()) return;
 
   chatIntersectionObserver = new IntersectionObserver((entries) => {
-    if (modal?.style.display !== 'flex' || modal?.classList.contains('kb-fullscreen')) return;
+    if (!canNanaReadScreenNow()) return;
     entries.forEach(entry => {
       if (entry.isIntersecting && entry.intersectionRatio >= 0.55) {
         const key = entry.target.dataset.msgKey;
@@ -672,6 +716,16 @@ function setupNanaChatReadObserver() {
     }
   });
 }
+
+$('bulletin-modal')?.addEventListener('pointerdown', () => {
+  if (role !== 'nana') return;
+  setTimeout(() => {
+    if (canNanaReadScreenNow()) {
+      setupNanaChatReadObserver();
+      window.handleChatScroll($('bulletin-posts-container'));
+    }
+  }, 120);
+}, { passive: true });
 
 export function updateBulletinTickerVisibility() {
   const bar = $('message-ticker-bar'), badge = $('chat-unread-badge');
@@ -982,18 +1036,20 @@ window.handleChatScroll = (el) => {
   if (role === 'nana' && el && !$('bulletin-modal')?.classList.contains('kb-fullscreen')) {
     savedChatScrollTop = el.scrollTop;
     scheduleNanaScrollPhotoUpdate(el);
-    const feedRect = el.getBoundingClientRect();
-    el.querySelectorAll('.tg-bubble.unread-msg[data-msg-key]').forEach(bubble => {
-      const key = bubble.dataset.msgKey;
-      const msg = key ? state.bulletinSnap[key] : null;
-      if (!msg) return;
-      if (isVoiceMessageItem(msg) && settings.voiceMessagingEnabled !== false) return;
-      const r = bubble.getBoundingClientRect();
-      const visibleHeight = Math.min(r.bottom, feedRect.bottom) - Math.max(r.top, feedRect.top);
-      if (visibleHeight >= Math.min(r.height * 0.55, feedRect.height * 0.5)) {
-        markSingleMessageReadByNana(key, bubble);
-      }
-    });
+    if (canNanaReadScreenNow()) {
+      const feedRect = el.getBoundingClientRect();
+      el.querySelectorAll('.tg-bubble.unread-msg[data-msg-key]').forEach(bubble => {
+        const key = bubble.dataset.msgKey;
+        const msg = key ? state.bulletinSnap[key] : null;
+        if (!msg) return;
+        if (isVoiceMessageItem(msg) && settings.voiceMessagingEnabled !== false) return;
+        const r = bubble.getBoundingClientRect();
+        const visibleHeight = Math.min(r.bottom, feedRect.bottom) - Math.max(r.top, feedRect.top);
+        if (visibleHeight >= Math.min(r.height * 0.55, feedRect.height * 0.5)) {
+          markSingleMessageReadByNana(key, bubble);
+        }
+      });
+    }
   }
   updateStickyUnreadBar(el);
 };
@@ -1264,7 +1320,7 @@ export function renderBulletinFeed(forceInitialScroll = false) {
   forceScrollBottomNextRender = false;
   container.innerHTML = "";
   const validEntries = Object.entries(state.bulletinSnap || {})
-    .filter(([, item]) => item && typeof item === 'object' && !(role === 'nana' && item.systemAlert))
+    .filter(([, item]) => canCurrentUserSeeBulletinItem(item))
     .slice(-40);
   lastRenderedReadAloud = !!settings.showReadAloud;
 
@@ -1292,6 +1348,7 @@ export function renderBulletinFeed(forceInitialScroll = false) {
       const isSys = !!item.systemAlert;
       const isOut = !isSys && (!!item.fromNana || item.author?.toLowerCase() === 'nana');
       const isUnread = isMessageUnreadByNana(item);
+      const isPrivate = isPrivateBulletinItem(item);
       const hasVoice = isVoiceMessageItem(item);
       const hasVideo = isVideoChatItem(item);
 
@@ -1315,6 +1372,12 @@ export function renderBulletinFeed(forceInitialScroll = false) {
       auth.textContent = isSys
         ? `🔋 ${item.author || 'Tablet Status'}`
         : (isOut ? (role === 'nana' ? '👵 Nana (You)' : '👵 Nana') : `👤 ${item.author || 'Family'}`);
+      if (isPrivate) {
+        const privTag = document.createElement('span');
+        privTag.style.cssText = 'margin-left:8px;background:#4c1d95;color:#e9d5ff;border:1px solid #c4b5fd;border-radius:8px;padding:1px 7px;font-size:0.78rem;font-weight:800;';
+        privTag.textContent = '🔒 Private';
+        auth.appendChild(privTag);
+      }
       if (isUnread) {
         const tag = document.createElement('span');
         tag.className = 'tg-new-tag';
@@ -1451,7 +1514,9 @@ export function renderBulletinFeed(forceInitialScroll = false) {
   if ($('bulletin-modal')?.style.display === 'flex' && !$('bulletin-modal')?.classList.contains('kb-fullscreen')) {
     if (forceInitialScroll) setTimeout(scrollToFirstUnreadOrBottom, 60);
     else {
-      container.scrollTop = (shouldScrollBottom || wasAtBottom) ? container.scrollHeight : previousScroll;
+      const hasUnread = !!$('first-unread-divider') || !!container.querySelector('.tg-bubble.unread-msg');
+      const allowAutoBottom = shouldScrollBottom || (wasAtBottom && (role !== 'nana' || (canNanaReadScreenNow() && !hasUnread)));
+      container.scrollTop = allowAutoBottom ? container.scrollHeight : previousScroll;
       setTimeout(() => {
         setupNanaChatReadObserver();
         scheduleNanaScrollPhotoUpdate(container);
@@ -3499,7 +3564,7 @@ function getAllBulletinChatMedia() {
   Object.entries(state.bulletinSnap || {}).forEach(([key, item]) => merged.set(key, item));
   return Array.from(merged.entries())
     .map(([key, item]) => ({ key, sourceType: 'chat', ...(item || {}) }))
-    .filter(item => !item.systemAlert && (isBulletinPhotoItem(item) || isVideoChatItem(item)))
+    .filter(item => canCurrentUserSeeBulletinItem(item) && (isBulletinPhotoItem(item) || isVideoChatItem(item)))
     .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
 }
 
