@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.20";
+} from "./nana-core.js?v=2.9.21";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -597,6 +597,30 @@ function resolveChatPhotoUrl(item) {
 }
 
 // --- 2. VIEWPORT READ RECEIPTS & TICKER VISIBILITY ---
+function repositionUnreadDividerLive(feedEl = $('bulletin-posts-container')) {
+  if (!feedEl) return;
+  const firstUnread = feedEl.querySelector('.tg-bubble.unread-msg');
+  let div = $('first-unread-divider');
+  if (!firstUnread) {
+    div?.remove();
+    return;
+  }
+  if (!div) {
+    div = document.createElement('div');
+    div.id = 'first-unread-divider';
+    div.className = 'tg-unread-divider';
+    div.textContent = '⬇️ NEW UNREAD MESSAGES BELOW ⬇️';
+  }
+  if (div.nextElementSibling !== firstUnread) {
+    const prevTop = div.parentElement === feedEl ? div.offsetTop : -1;
+    const prevH = div.parentElement === feedEl ? div.offsetHeight : 0;
+    feedEl.insertBefore(div, firstUnread);
+    if (prevTop >= 0 && prevTop < feedEl.scrollTop && prevH > 0) {
+      feedEl.scrollTop = Math.max(0, feedEl.scrollTop - prevH);
+    }
+  }
+}
+
 async function markSingleMessageReadByNana(msgKey, bubbleEl) {
   if (role !== 'nana' || !msgKey || pendingReadMarks.has(msgKey)) return;
   const item = state.bulletinSnap[msgKey];
@@ -610,10 +634,8 @@ async function markSingleMessageReadByNana(msgKey, bubbleEl) {
     bubbleEl.classList.remove('unread-msg');
     bubbleEl.querySelector('.tg-new-tag')?.remove();
   }
+  repositionUnreadDividerLive();
   updateBulletinTickerVisibility();
-  if (!Object.values(state.bulletinSnap).some(p => isMessageUnreadByNana(p))) {
-    $('first-unread-divider')?.remove();
-  }
 
   try {
     await update(ref(db, `${basePath}/bulletin/${msgKey}`), { readByNanaAt: now });
@@ -1467,7 +1489,7 @@ function syncUnreadMarkersInPlace() {
       b.querySelector('.tg-new-tag')?.remove();
     }
   });
-  if (!Object.values(state.bulletinSnap).some(p => isMessageUnreadByNana(p))) $('first-unread-divider')?.remove();
+  repositionUnreadDividerLive();
   updateBulletinTickerVisibility();
   updateStickyUnreadBar();
 }
