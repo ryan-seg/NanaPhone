@@ -1,9 +1,10 @@
 import {
   $, NanaCore, esc, ref, set, update, remove
-} from "./nana-core.js?v=2.9.24";
+} from "./nana-core.js?v=2.9.25";
 
 const {
   CONFIG, SERVICE_TOKEN, role, activeFamilyMember, isAdminFamilyMember,
+  PORTAL_FEATURES, hasPortalFeature,
   basePath, db, state, hooks, makeFallbackAvatarUrl
 } = NanaCore;
 
@@ -460,6 +461,9 @@ window.saveFamilyMemberForm = async () => {
     } else if (typeof oldRec.photoDataUrl === 'string' && oldRec.photoDataUrl.startsWith('data:image/')) {
       record.photoDataUrl = oldRec.photoDataUrl;
     }
+    if (oldRec.portalAccess && typeof oldRec.portalAccess === 'object') {
+      record.portalAccess = oldRec.portalAccess;
+    }
     await set(ref(db, `${basePath}/familyMembers/${id}`), record);
     resetMemberForm();
     renderManageFamilyMembersList();
@@ -538,11 +542,18 @@ export function renderManageFamilyMembersList() {
     avatar.onerror = () => { avatar.onerror = null; avatar.src = m.fallback; };
     avatar.src = m.photo;
 
+    const enabledFeatureCount = PORTAL_FEATURES.filter(f => hasPortalFeature(f.key, m)).length;
+    const accessBadge = m.id === 'ryan'
+      ? ` <span class="fm-badge access-admin">👑 Admin</span>`
+      : (enabledFeatureCount < PORTAL_FEATURES.length
+          ? ` <span class="fm-badge access-custom">🔒 ${enabledFeatureCount}/${PORTAL_FEATURES.length} Portal</span>`
+          : '');
+
     const info = document.createElement('div');
     info.className = 'fm-row-info';
     info.innerHTML = `
       <div class="fm-row-name">${esc(m.name)} ${m.isCustom ? '<span style="font-size:0.74rem;color:#7dd3fc;">(Added)</span>' : ''}</div>
-      <div class="fm-row-meta">${statusBadge}</div>
+      <div class="fm-row-meta">${statusBadge}${accessBadge}</div>
     `;
 
     const actions = document.createElement('div');
@@ -564,6 +575,16 @@ export function renderManageFamilyMembersList() {
 
     actions.append(linkBtn, editBtn);
 
+    if (m.id !== 'ryan') {
+      const accessBtn = document.createElement('button');
+      accessBtn.type = 'button';
+      accessBtn.className = 'fm-mini-btn access';
+      accessBtn.title = 'Control Web Portal Feature Access';
+      accessBtn.textContent = '🔐';
+      accessBtn.onclick = () => window.openMemberAccessModal(m.id);
+      actions.appendChild(accessBtn);
+    }
+
     if (!m.isBuiltIn) {
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
@@ -578,6 +599,96 @@ export function renderManageFamilyMembersList() {
     box.appendChild(row);
   });
 }
+
+// --- 3B. PER-MEMBER WEB PORTAL FEATURE ACCESS MODAL ---
+let editingAccessMemberId = null;
+
+window.openMemberAccessModal = (memberId) => {
+  if (!isAdminFamilyMember || memberId === 'ryan') return;
+  const m = CONFIG.familyMembers.find(x => x.id === memberId);
+  if (!m) return;
+  editingAccessMemberId = memberId;
+  if ($('ma-modal-title')) $('ma-modal-title').innerText = `🔐 Portal Access: ${m.name}`;
+  if ($('ma-error')) $('ma-error').innerText = '';
+
+  const list = $('ma-toggles-list');
+  if (list) {
+    list.innerHTML = '';
+    PORTAL_FEATURES.forEach(feat => {
+      const enabled = hasPortalFeature(feat.key, m);
+      const row = document.createElement('label');
+      row.className = `access-toggle-row${enabled ? ' enabled' : ''}`;
+      row.innerHTML = `
+        <div style="flex:1;min-width:0;">
+          <div style="font-size:0.96rem;font-weight:900;color:#fff;">${esc(feat.label)}</div>
+          <div style="font-size:0.78rem;color:#cbd5e1;font-weight:600;margin-top:2px;">${esc(feat.desc)}</div>
+        </div>
+        <input type="checkbox" data-access-key="${esc(feat.key)}" ${enabled ? 'checked' : ''} />
+      `;
+      const cb = row.querySelector('input[type="checkbox"]');
+      cb.addEventListener('change', () => {
+        row.classList.toggle('enabled', cb.checked);
+      });
+      list.appendChild(row);
+    });
+  }
+
+  const modal = $('member-access-modal');
+  if (modal) modal.style.display = 'flex';
+};
+
+window.closeMemberAccessModal = () => {
+  editingAccessMemberId = null;
+  const modal = $('member-access-modal');
+  if (modal) modal.style.display = 'none';
+};
+
+window.enableAllMemberAccess = () => {
+  const list = $('ma-toggles-list');
+  if (!list) return;
+  list.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+    cb.checked = true;
+    cb.closest('.access-toggle-row')?.classList.add('enabled');
+  });
+};
+
+window.saveMemberAccessModal = async () => {
+  if (!isAdminFamilyMember || !editingAccessMemberId) return;
+  const memberId = editingAccessMemberId;
+  const m = CONFIG.familyMembers.find(x => x.id === memberId);
+  const list = $('ma-toggles-list');
+  if (!m || !list) return;
+
+  const portalAccess = {};
+  list.querySelectorAll('input[type="checkbox"][data-access-key]').forEach(cb => {
+    portalAccess[cb.getAttribute('data-access-key')] = !!cb.checked;
+  });
+
+  const btn = $('ma-save-btn');
+  const errEl = $('ma-error');
+  if (btn) btn.disabled = true;
+  if (errEl) errEl.innerText = '';
+
+  try {
+    const oldRec = state.familyMembersSnap?.[memberId] || {};
+    const payload = {
+      id: memberId,
+      name: String(oldRec.name || m.name || memberId),
+      spokenName: String(oldRec.spokenName || m.spokenName || m.name || memberId),
+      isCustom: !m.isBuiltIn,
+      portalAccess,
+      updatedAt: Date.now()
+    };
+    if (!oldRec.createdAt && m.createdAt) payload.createdAt = m.createdAt;
+    await update(ref(db, `${basePath}/familyMembers/${memberId}`), payload);
+    window.closeMemberAccessModal();
+    renderManageFamilyMembersList();
+  } catch (err) {
+    if (errEl) errEl.innerText = '⚠️ Could not save access settings — please try again.';
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+};
 
 // --- 4. ANY FAMILY MEMBER'S SELF-PROFILE MODAL (NAME + CROP PHOTO) ---
 let selfPendingPhotoDataUrl = null;
@@ -690,6 +801,58 @@ export function hasRequiredCallerProfile() {
 }
 NanaCore.hasRequiredCallerProfile = hasRequiredCallerProfile;
 
+export function applyFamilyPortalFeatureAccess() {
+  if (role !== 'family') return;
+  const canCall = hasPortalFeature('call');
+  const canChat = hasPortalFeature('chat');
+
+  if ($('family-ring-btn')) {
+    $('family-ring-btn').style.display = canCall ? '' : 'none';
+  }
+  if ($('family-chat-btn')) {
+    $('family-chat-btn').style.display = canChat ? '' : 'none';
+  }
+  if (!canChat && $('bulletin-modal')?.style.display === 'flex') {
+    window.closeFamilyBulletin?.();
+  }
+
+  const tabs = ['avail', 'ask', 'media', 'photos'];
+  const enabledTabs = tabs.filter(t => hasPortalFeature(t));
+  tabs.forEach(t => {
+    const btn = $(`fam-tab-btn-${t}`);
+    const pane = $(`fam-pane-${t}`);
+    const isEnabled = enabledTabs.includes(t);
+    if (btn) btn.style.display = isEnabled ? '' : 'none';
+    if (!isEnabled && pane) pane.classList.remove('active');
+  });
+
+  const tabsBar = $('fam-tabs-bar');
+  if (tabsBar) {
+    if (enabledTabs.length === 0) {
+      tabsBar.style.display = 'none';
+    } else {
+      tabsBar.style.display = 'grid';
+      tabsBar.style.gridTemplateColumns = `repeat(${enabledTabs.length}, minmax(0, 1fr))`;
+    }
+  }
+
+  const activeTab = tabs.find(t => $(`fam-tab-btn-${t}`)?.classList.contains('active'));
+  if (!activeTab || !enabledTabs.includes(activeTab)) {
+    window.switchFamilyPortalTab?.(enabledTabs[0] || null);
+  }
+
+  const actionRow = $('family-action-row');
+  if (actionRow) {
+    const anyActionBtn = canChat || isAdminFamilyMember;
+    actionRow.style.display = anyActionBtn ? 'flex' : 'none';
+  }
+
+  if ($('family-no-features-msg')) {
+    const anyFeature = canCall || canChat || enabledTabs.length > 0 || isAdminFamilyMember;
+    $('family-no-features-msg').style.display = anyFeature ? 'none' : 'block';
+  }
+}
+
 export function syncFamilySelfHeaderUI() {
   if (role !== 'family') return;
   if ($('family-greeting')) $('family-greeting').innerText = `Call Nana (as ${activeFamilyMember.name})`;
@@ -705,6 +868,7 @@ export function syncFamilySelfHeaderUI() {
     const needsSetup = state.familyMembersLoaded && !hasRequiredCallerProfile();
     $('family-profile-setup-warning').style.display = needsSetup ? 'block' : 'none';
   }
+  applyFamilyPortalFeatureAccess();
   if ($('family-members-modal')?.style.display === 'flex') {
     renderManageFamilyMembersList();
   }

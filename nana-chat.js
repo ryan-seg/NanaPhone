@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.24";
+} from "./nana-core.js?v=2.9.25";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -848,6 +848,7 @@ function scrollToFirstUnreadOrBottom() {
 }
 
 window.openFamilyBulletin = () => {
+  if (role === 'family' && !NanaCore.hasPortalFeature?.('chat')) return alert("Family Chat is not enabled for your account.");
   savedChatScrollTop = null;
   const m = $('bulletin-modal');
   m.classList.remove('kb-fullscreen');

@@ -7,10 +7,10 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="nanaphone-page-version" content="2.9.24">
+  <meta name="nanaphone-page-version" content="2.9.25">
   <link rel="icon" href="data:,">
   <script>
-    window.__NANA_PAGE_VERSION = "2.9.24";
+    window.__NANA_PAGE_VERSION = "2.9.25";
     (function () {
       function ok() {
         var sv = (getComputedStyle(document.documentElement).getPropertyValue('--nana-styles-version') || '').replace(/["'\s]/g, '');
@@ -36,7 +36,7 @@
   <title>NanaPhone Portal</title>
   <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
   <script defer crossorigin src="https://unpkg.com/@daily-co/daily-js"></script>
-  <link rel="stylesheet" href="styles.css?v=2.9.24">
+  <link rel="stylesheet" href="styles.css?v=2.9.25">
   <link rel="stylesheet" href="games/spider-solitaire.css?v=2.9.8">
 </head>
 <body>
@@ -357,14 +357,18 @@
     <div id="nana-presence-card" style="background:#1e293b;border:2px solid #38bdf8;border-radius:14px;padding:8px 14px;font-size:0.95rem;line-height:1.4;width:92vw;max-width:540px;">Checking tablet status...</div>
     <button id="family-ring-btn" class="giant-btn" style="height:11vh;min-height:74px;font-size:1.85rem;width:92vw;max-width:540px;border-width:5px;border-radius:26px;" onclick="startCallFromFamily()">📹 Ring Nana Now</button>
 
-    <div style="display:flex;gap:8px;width:92vw;max-width:540px;">
-      <button class="tone-btn" style="flex:1;background:#0088cc;border-color:#7dd3fc;" onclick="openFamilyBulletin()">✈️ Family Chat</button>
+    <div id="family-action-row" style="display:flex;gap:8px;width:92vw;max-width:540px;">
+      <button id="family-chat-btn" class="tone-btn" style="flex:1;background:#0088cc;border-color:#7dd3fc;" onclick="openFamilyBulletin()">✈️ Family Chat</button>
       <button id="family-manage-members-btn" class="tone-btn" style="flex:1;background:#0f766e;border-color:#5eead4;color:#fff;display:none;" onclick="openFamilyMembersModal()">👥 Family</button>
       <button id="family-controls-btn" class="tone-btn" style="flex:1;background:#1e293b;border-color:#facc15;color:#fef08a;display:none;" onclick="openSettingsModal()">⚙️ Controls</button>
     </div>
 
+    <div id="family-no-features-msg" style="display:none;background:#1e293b;border:2px solid #475569;border-radius:14px;padding:16px;font-size:0.95rem;color:#cbd5e1;width:92vw;max-width:540px;line-height:1.45;">
+      🔒 No portal features are currently enabled for your account. Please ask Ryan if you need access.
+    </div>
+
     <!-- Family Portal 4-Tab Bar: 1. Availability -> 2. Ask Nana -> 3. Entertainment -> 4. Photos -->
-    <div class="fam-tabs-bar">
+    <div id="fam-tabs-bar" class="fam-tabs-bar">
       <button id="fam-tab-btn-avail" class="fam-tab-btn active" onclick="switchFamilyPortalTab('avail')">⏰ Availability</button>
       <button id="fam-tab-btn-ask" class="fam-tab-btn" onclick="switchFamilyPortalTab('ask')">❓ Ask Nana</button>
       <button id="fam-tab-btn-media" class="fam-tab-btn" onclick="switchFamilyPortalTab('media')">🎬 Entertainment</button>
@@ -649,6 +653,21 @@
     </div>
   </div>
 
+  <!-- Admin: Per-Member Web Portal Feature Access Modal -->
+  <div id="member-access-modal">
+    <div class="end-confirm-card" style="border-color:#a855f7;max-width:480px;gap:10px;">
+      <div id="ma-modal-title" style="font-size:1.35rem;font-weight:900;color:#fef08a;">🔐 Portal Access</div>
+      <div style="font-size:0.86rem;color:#cbd5e1;font-weight:700;line-height:1.35;">Choose which features this family member can see and use on their personal web portal.</div>
+      <div id="ma-toggles-list" style="width:100%;display:flex;flex-direction:column;gap:8px;max-height:54vh;overflow-y:auto;padding-right:2px;"></div>
+      <div id="ma-error" style="font-size:0.86rem;font-weight:800;color:#fca5a5;"></div>
+      <div class="opt-row" style="width:100%;">
+        <button type="button" class="opt-btn" style="background:#0f766e;border-color:#5eead4;color:#fff;font-size:0.86rem;padding:8px 6px;" onclick="enableAllMemberAccess()">✅ Enable All</button>
+        <button type="button" class="opt-btn" style="background:#334155;border-color:#94a3b8;color:#fff;flex:0.45;" onclick="closeMemberAccessModal()">✖ Cancel</button>
+        <button id="ma-save-btn" type="button" class="opt-btn" style="background:#22c55e;border-color:#fff;color:#000;font-weight:900;" onclick="saveMemberAccessModal()">💾 Save</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Remote Family Settings Modal -->
   <div id="settings-modal">
     <h2 style="font-size:1.7rem;color:#fef08a;margin:0 0 4px 0;">⚙️ Remote Tablet Controls</h2>
@@ -670,13 +689,13 @@
     </div>
   </div>
 
-  <script type="module" src="nana-core.js?v=2.9.24"></script>
-  <script type="module" src="nana-settings.js?v=2.9.24"></script>
-  <script type="module" src="nana-chat.js?v=2.9.24"></script>
-  <script type="module" src="nana-video.js?v=2.9.24"></script>
-  <script type="module" src="nana-popups.js?v=2.9.24"></script>
-  <script type="module" src="nana-telemetry.js?v=2.9.24"></script>
-  <script type="module" src="nana-members.js?v=2.9.24"></script>
-  <script type="module" src="app.js?v=2.9.24"></script>
+  <script type="module" src="nana-core.js?v=2.9.25"></script>
+  <script type="module" src="nana-settings.js?v=2.9.25"></script>
+  <script type="module" src="nana-chat.js?v=2.9.25"></script>
+  <script type="module" src="nana-video.js?v=2.9.25"></script>
+  <script type="module" src="nana-popups.js?v=2.9.25"></script>
+  <script type="module" src="nana-telemetry.js?v=2.9.25"></script>
+  <script type="module" src="nana-members.js?v=2.9.25"></script>
+  <script type="module" src="app.js?v=2.9.25"></script>
 </body>
 </html>

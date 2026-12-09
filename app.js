@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.24";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.24";
+} from "./nana-core.js?v=2.9.25";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.25";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -1235,6 +1235,7 @@ window.confirmFamilyPickupFromTelegram = async () => {
 };
 
 window.startCallFromFamily = async () => {
+  if (role === 'family' && !NanaCore.hasPortalFeature?.('call')) return alert("Calling is not enabled for your account.");
   if (!settings.callingEnabled) return alert("Video calling is currently switched off.");
   if (!NanaCore.hasRequiredCallerProfile?.()) {
     window.openMyProfileEditorModal?.(true);
