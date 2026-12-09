@@ -1,5 +1,5 @@
 :root {
-  --nana-styles-version: "2.9.24";
+  --nana-styles-version: "2.9.25";
   --bg-main: #090d16; --bg-panel: #17212b; --bg-card: #1e293b; --bg-nameplate: #0f172a;
   --text-main: #ffffff; --text-accent: #fef08a; --text-muted: #cbd5e1;
   --border-main: #94a3b8; --border-accent: #facc15;
@@ -998,6 +998,45 @@ body.evening-calm-mode.evening-warm-tint #evening-calm-tint {
 .fm-mini-btn.danger {
   background: #7f1d1d;
   border-color: #f87171;
+}
+.fm-mini-btn.access {
+  background: #4c1d95;
+  border-color: #c084fc;
+}
+.fm-badge.access-custom { background: rgba(88, 28, 135, 0.72); color: #e9d5ff; border: 1px solid #c084fc; }
+.fm-badge.access-admin { background: rgba(161, 98, 7, 0.55); color: #fef08a; border: 1px solid #facc15; }
+#member-access-modal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.92);
+  z-index: 330;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.access-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #0f172a;
+  border: 2px solid #334155;
+  border-radius: 12px;
+  padding: 10px 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.access-toggle-row.enabled {
+  border-color: #22c55e;
+  background: rgba(6, 78, 59, 0.35);
+}
+.access-toggle-row input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  accent-color: #22c55e;
+  flex-shrink: 0;
+  cursor: pointer;
 }
 
 /* Family Member Standard Keyboard Chat UI (Nana retains bespoke senior keyboard & voice chooser) */

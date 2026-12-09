@@ -1,7 +1,7 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.24";
+export const APP_VERSION = "2.9.25";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast };
@@ -131,6 +131,7 @@ function buildResolvedMemberList(overridesMap = {}) {
       fallback: customPhoto ? base.fallback : makeFallbackAvatarUrl(name, base.id),
       isBuiltIn: true,
       hasProfilePhoto: true,
+      portalAccess: (ov.portalAccess && typeof ov.portalAccess === 'object') ? { ...ov.portalAccess } : null,
       updatedAt: Number(ov.updatedAt || 0)
     };
   });
@@ -156,6 +157,7 @@ function buildResolvedMemberList(overridesMap = {}) {
       isBuiltIn: false,
       isCustom: true,
       hasProfilePhoto: hasCustomPhoto,
+      portalAccess: (raw.portalAccess && typeof raw.portalAccess === 'object') ? { ...raw.portalAccess } : null,
       createdAt: Number(raw.createdAt || 0),
       updatedAt: Number(raw.updatedAt || 0)
     });
@@ -525,11 +527,29 @@ export function bindFeatherTap(el, handler, options = {}) {
   return cleanup;
 }
 
+export const PORTAL_FEATURES = [
+  { key: 'call', label: '📹 Ring / Call Nana', desc: 'Video & voice call Nana from their portal' },
+  { key: 'chat', label: '✈️ Family Chat', desc: 'Read & send messages/photos in Family Chat' },
+  { key: 'avail', label: '⏰ Availability Tab', desc: 'Hide Me, Calling Hours, Telegram & Ringtone Guide' },
+  { key: 'ask', label: '❓ Ask Nana Tab', desc: 'Send Yes/No pop-up questions & quick prompts' },
+  { key: 'media', label: '🎬 Entertainment Tab', desc: 'Classic FM Radio & Video Queue controls' },
+  { key: 'photos', label: '🖼️ Photos Tab', desc: 'Google Photos albums & screensaver photos' }
+];
+
+export function hasPortalFeature(featureKey, member = activeFamilyMember) {
+  if (role !== 'family') return true;
+  if (member?.id === 'ryan' || (!member && isAdminFamilyMember)) return true;
+  const access = member?.portalAccess;
+  if (!access || typeof access !== 'object') return true;
+  return access[featureKey] !== false;
+}
+
 export const NanaCore = {
   APP_VERSION, CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
   GOOGLE_SCRIPT_URL: CONFIG.googleScriptUrl,
   role, callerId, autoAnswerFromTelegram, isRealAndroidTablet,
   activeFamilyMember, isAdminFamilyMember, isAdminFamily: isAdminFamilyMember,
+  PORTAL_FEATURES, hasPortalFeature,
   FAMILY_NAMES, senderName: activeFamilyMember.name,
   basePath, db, refs, settings, state, hooks, audioCtx,
   showScreen, speakMsg, isBatteryVoiceCurrentlyMuted, isLowPowerMode, isVideoBlockedByLowPower, askNana,
@@ -573,9 +593,14 @@ onValue(refs.familyMembers, snap => {
 })();
 
 window.switchFamilyPortalTab = (tab) => {
-  ['avail', 'ask', 'media', 'photos'].forEach(t => {
-    $(`fam-tab-btn-${t}`)?.classList.toggle('active', t === tab);
-    $(`fam-pane-${t}`)?.classList.toggle('active', t === tab);
+  const tabs = ['avail', 'ask', 'media', 'photos'];
+  let targetTab = tab;
+  if (role === 'family' && !hasPortalFeature(targetTab)) {
+    targetTab = tabs.find(t => hasPortalFeature(t)) || null;
+  }
+  tabs.forEach(t => {
+    $(`fam-tab-btn-${t}`)?.classList.toggle('active', t === targetTab);
+    $(`fam-pane-${t}`)?.classList.toggle('active', t === targetTab);
   });
 };
 
