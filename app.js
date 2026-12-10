@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.25";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.25";
+} from "./nana-core.js?v=2.9.26";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.26";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -551,7 +551,14 @@ window.remoteSetEntertainment = async (key) => {
   await set(refs.entertainment, { activeKey: key === 'off' ? "off" : "classicfm", title: key === 'off' ? "Off" : "Classic FM Radio 🎻", timestamp: Date.now() });
 };
 
+let radioStartedAtMs = 0;
+
 window.stopRadioAndSync = async (sync = true) => {
+  if (role === 'nana' && radioStartedAtMs > 0) {
+    const durSec = Math.round((Date.now() - radioStartedAtMs) / 1000);
+    radioStartedAtMs = 0;
+    NanaCore.logDiagEvent?.('media', 'radio_off', 'Classic FM', { dur: durSec });
+  }
   state.isRadioPlaying = false;
   if (radioPlayer) {
     radioPlayer.pause();
@@ -572,10 +579,18 @@ function startLocalRadioStream() {
   radioPlayer.src = CONFIG.classicFmStream;
   updateRadioButtonsUI(true);
   radioPlayer.play().then(() => {
+    if (role === 'nana' && state.isRadioPlaying) {
+      radioStartedAtMs = Date.now();
+      NanaCore.markDiagMeaningfulAction?.();
+      NanaCore.logDiagEvent?.('media', 'radio_on', 'Classic FM');
+    }
     if (state.isRadioPlaying) speakMsg("Playing Classic FM");
-  }).catch(() => {
+  }).catch((err) => {
     state.isRadioPlaying = false;
     updateRadioButtonsUI(false);
+    if (role === 'nana') {
+      NanaCore.logDiagEvent?.('err', 'radio_error', err?.message || 'Classic FM play failed');
+    }
   });
 }
 
@@ -1156,8 +1171,19 @@ function stopRingingUI() {
 // --- 7. CALL SIGNALING, ACCIDENTAL END-CALL MODAL & SIGNAL-DIP JITTER GUARD ---
 let pendingOutboundCall = null;
 
+let recentNanaOutgoingMs = [];
+let nanaCallConnectedAtMs = 0;
+
 async function startCallFromNana(member) {
   if (!settings.callingEnabled || isHiddenFromNana(member.id)) return;
+  const nowMs = Date.now();
+  recentNanaOutgoingMs = recentNanaOutgoingMs.filter(t => (nowMs - t) < 120000);
+  recentNanaOutgoingMs.push(nowMs);
+  NanaCore.markDiagMeaningfulAction?.();
+  NanaCore.logDiagEvent?.('call', 'outgoing', member.name || member.id);
+  if (recentNanaOutgoingMs.length >= 2) {
+    NanaCore.logDiagEvent?.('struggle', 'rapid_retry_call', `${recentNanaOutgoingMs.length} outgoing calls in <2m (last: ${member.name || member.id})`);
+  }
   unlockCallAudioImmediate();
   didManuallyInitiateOrAnswerOnThisTab = true;
   await window.stopRadioAndSync(true);
@@ -1294,6 +1320,9 @@ window.startCallFromFamily = async () => {
 window.answerCallAsNana = async (isAuto = false) => {
   if (!isAuto && (Date.now() - ringingScreenShownAtMs < 500)) return;
   activeIncomingRingSig = null;
+  nanaCallConnectedAtMs = Date.now();
+  NanaCore.markDiagMeaningfulAction?.();
+  NanaCore.logDiagEvent?.('call', 'answered', isAuto ? 'Auto-answered' : 'Manual answer');
   unlockCallAudioImmediate();
   didManuallyInitiateOrAnswerOnThisTab = true;
   clearTimeout(autoAnswerTimeout);
@@ -1333,6 +1362,11 @@ async function executeEndCallCleanup() {
   set(refs.callState, { status: 'idle', timestamp: Date.now() }).catch(() => {});
   await destroyDailyRoom();
   logCall('ended');
+  if (role === 'nana' && nanaCallConnectedAtMs > 0) {
+    const durSec = Math.round((Date.now() - nanaCallConnectedAtMs) / 1000);
+    nanaCallConnectedAtMs = 0;
+    NanaCore.logDiagEvent?.('call', 'ended', `Call ended (${durSec}s)`, { dur: durSec });
+  }
   if (role === 'family') {
     showScreen('family-screen');
   } else if (state.returnToVideoAfterCall) {

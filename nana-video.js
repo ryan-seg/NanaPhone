@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, update, push, onValue } from "./nana-core.js?v=2.9.25";
+import { $, NanaCore, esc, askNana, update, push, onValue } from "./nana-core.js?v=2.9.26";
 
 const { role, isAdminFamilyMember, senderName, refs, settings, state, hooks, showScreen, CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID } = NanaCore;
 // Strictly limit queue editing/adding/deleting/sorting to Admin (Ryan); other family members can only Play, Pause & Make Active
@@ -331,11 +331,23 @@ export function syncVideoUI(customStatusMessage = null) {
 }
 hooks.syncVideoUI = syncVideoUI;
 
+let videoStartedAtMs = 0;
+
 function pauseVideoAndSavePosition(reason = 'manual') {
   if (isHandlingVideoEnd) return;
   playAttemptToken++;
   const curItem = getCurrentQueueItem();
   const isSameLoadedItem = !!(curItem && loadedVideoItemId === curItem.item.id && videoEl && videoEl.readyState >= 1);
+
+  if (role === 'nana' && videoStartedAtMs > 0) {
+    const durSec = Math.round((Date.now() - videoStartedAtMs) / 1000);
+    videoStartedAtMs = 0;
+    const vTitle = curItem?.item?.title || 'Video';
+    NanaCore.logDiagEvent?.('media', 'vid_stop', `${vTitle} (${reason})`, { dur: durSec });
+    if (durSec < 10 && reason !== 'ended' && reason !== 'auto_next') {
+      NanaCore.logDiagEvent?.('struggle', 'vid_early_exit', `${vTitle} stopped after ${durSec}s (${reason})`, { dur: durSec });
+    }
+  }
 
   if (!videoEl || videoEl.paused) {
     if (isSameLoadedItem) saveCurrentVideoTime(true);
@@ -582,6 +594,7 @@ function notifyRyanBrokenVideo(item, index, reason = 'not playing') {
   if (!item || notifiedBrokenVideoIds.has(item.id)) return;
   notifiedBrokenVideoIds.add(item.id);
   const title = item.title || `Video ${index + 1}`;
+  NanaCore.logDiagEvent?.('err', 'vid_issue', `${title}: ${reason}`);
   push(refs.videoIssues, {
     videoId: item.id || '',
     title,
