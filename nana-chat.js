@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.25";
+} from "./nana-core.js?v=2.9.26";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -1297,6 +1297,10 @@ window.sendNanaChatMessage = async (rawText) => {
       body: JSON.stringify({ secret: SERVICE_TOKEN, portalNode: PORTAL_NODE_ID, action: "nana_reply", author, text })
     });
     const data = await res.json().catch(() => null);
+    if (role === 'nana' && data?.ok) {
+      NanaCore.markDiagMeaningfulAction?.();
+      NanaCore.logDiagEvent?.('chat', 'text_sent', `${text.length} chars`);
+    }
     if (st) {
       st.style.color = data?.ok ? "#4ade80" : "#f87171";
       st.innerText = data?.ok ? "✅ Sent to Family Telegram Group!" : `⚠️ ${data?.error || 'Telegram not linked'}`;
@@ -2517,6 +2521,10 @@ window.startNanaVoiceRecording = async () => {
           const resJson = await res.json().catch(() => null);
           if (!res.ok || (resJson && resJson.ok === false)) {
             throw new Error(resJson?.error || `HTTP ${res.status}`);
+          }
+          if (role === 'nana') {
+            NanaCore.markDiagMeaningfulAction?.();
+            NanaCore.logDiagEvent?.('chat', 'voice_sent', `${uploadDurationSec || 0}s voice note`, { dur: Number(uploadDurationSec || 0) });
           }
         } finally {
           clearTimeout(timeoutId);
@@ -4460,6 +4468,10 @@ window.openChatPhotoBrowser = () => {
   refreshBulletinPhotoHistoryIfNeeded(false);
   photoBrowserPhotos = getAllBulletinChatMedia().slice(0, 50);
   photoBrowserIdx = 0;
+  if (role === 'nana') {
+    NanaCore.markDiagMeaningfulAction?.();
+    NanaCore.logDiagEvent?.('chat', 'photos_open', `${photoBrowserPhotos.length} items`);
+  }
   const ov = ensureChatPhotoBrowserOverlay();
   ov.style.display = 'flex';
   renderChatPhotoBrowserSlide();

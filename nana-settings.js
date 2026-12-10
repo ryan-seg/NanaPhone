@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.25";
+} from "./nana-core.js?v=2.9.26";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -175,6 +175,7 @@ const fmtDelay = (sec) => {
           <div class="settings-label"><span>🔧 Telegram Bot Sync &amp; Webhook</span><span id="lbl-sync-status" style="font-size:0.9rem;color:#38bdf8;"></span></div>
           <button class="opt-btn" style="width:100%;background:#0284c7;border-color:#38bdf8;color:#fff;" onclick="forceWebhookAndMemberSync()">🔄 Flush Telegram Queue &amp; Sync Contacts Now</button>
         </div>
+        <div id="ryan-48h-diag-mount"></div>
       </div>
     </details>
 

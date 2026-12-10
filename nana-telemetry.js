@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.25";
+} from "./nana-core.js?v=2.9.26";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -1133,6 +1133,7 @@ export function broadcastNanaCurrentScreen() {
   const sig = `${screenState}|${appState}`;
   if (sig === lastBroadcastScreenState) return;
   lastBroadcastScreenState = sig;
+  if (appState === 'foreground') NanaCore._onDiagScreenChanged?.(screenState);
 
   const payload = {
     online: true,
@@ -2502,6 +2503,349 @@ function renderRyanUxFrictionAndHelper() {
   `;
 }
 
+// --- 7. LIGHTWEIGHT 48-HOUR DIAGNOSTIC & USAGE LOG (TABLET HEALTH + STRUGGLE SIGNALS) ---
+const DIAG_LOG_LIMIT = 300;
+const DIAG_WINDOW_MS = 48 * 60 * 60 * 1000;
+let lastDiagWriteMs = 0;
+let lastDiagDedupKey = '';
+let lastDiagDedupMs = 0;
+
+export function logDiagEvent(cat, ev, detail = '', extra = {}) {
+  if (role !== 'nana') return;
+  if (NanaCore.isTelemetryPaused?.()) return;
+  const now = Date.now();
+  const cCat = String(cat || 'info').slice(0, 16);
+  const cEv = String(ev || 'event').slice(0, 28);
+  const cDet = String(detail || '').trim().slice(0, 110);
+  const dedupKey = `${cCat}|${cEv}|${cDet}`;
+  const dedupWindow = (cCat === 'nav' && cEv === 'screen') ? 1500 : 15000;
+  if (dedupKey === lastDiagDedupKey && (now - lastDiagDedupMs < dedupWindow)) return;
+  if (now - lastDiagWriteMs < 400) return;
+
+  lastDiagWriteMs = now;
+  lastDiagDedupKey = dedupKey;
+  lastDiagDedupMs = now;
+
+  const payload = {
+    ts: now,
+    ver: CONFIG.appVersion || '',
+    cat: cCat,
+    ev: cEv,
+    scr: getNanaCurrentScreenState(),
+    det: cDet
+  };
+  if (typeof extra.dur === 'number' && Number.isFinite(extra.dur)) {
+    payload.dur = Math.max(0, Math.round(extra.dur));
+  }
+  push(refs.diagLog, payload).catch(() => {});
+}
+NanaCore.logDiagEvent = logDiagEvent;
+
+// Struggle Signal Trackers (zero background loops)
+let recentScreenNavs = [];
+let lastPingPongLogMs = 0;
+let lastMeaningfulActionMs = 0;
+let wakeSessionStartMs = 0;
+let wakeSessionHadAction = false;
+let lastPrevScreenForWake = '';
+
+NanaCore.markDiagMeaningfulAction = () => {
+  lastMeaningfulActionMs = Date.now();
+  wakeSessionHadAction = true;
+  recentScreenNavs = [];
+};
+
+NanaCore._onDiagScreenChanged = (scr) => {
+  if (role !== 'nana' || !scr) return;
+  const now = Date.now();
+  const isSleepScr = scr === 'Screensaver' || scr === 'Night Dimmer';
+  const wasSleepScr = lastPrevScreenForWake === 'Screensaver' || lastPrevScreenForWake === 'Night Dimmer';
+
+  if (wasSleepScr && !isSleepScr) {
+    wakeSessionStartMs = now;
+    wakeSessionHadAction = false;
+  } else if (!wasSleepScr && isSleepScr && wakeSessionStartMs > 0) {
+    const awakeSec = Math.round((now - wakeSessionStartMs) / 1000);
+    if (!wakeSessionHadAction && awakeSec >= 4 && awakeSec <= 180) {
+      logDiagEvent('struggle', 'wake_no_action', `Woke for ${awakeSec}s with no feature opened`, { dur: awakeSec });
+    }
+    wakeSessionStartMs = 0;
+  }
+  lastPrevScreenForWake = scr;
+
+  if (isSleepScr) return;
+  logDiagEvent('nav', 'screen', scr);
+
+  // Detect menu ping-pong (4+ screen switches within 90s without a meaningful action)
+  recentScreenNavs.push({ scr, ts: now });
+  recentScreenNavs = recentScreenNavs.filter(x => (now - x.ts) <= 90000).slice(-10);
+  if (recentScreenNavs.length >= 4 && (now - lastMeaningfulActionMs) > 15000 && (now - lastPingPongLogMs) > 180000) {
+    const uniqueScreens = Array.from(new Set(recentScreenNavs.map(x => x.scr)));
+    if (uniqueScreens.length >= 2) {
+      lastPingPongLogMs = now;
+      const spanSec = Math.round((now - recentScreenNavs[0].ts) / 1000);
+      logDiagEvent('struggle', 'menu_ping_pong', `${uniqueScreens.slice(-3).join(' ↔ ')} (${recentScreenNavs.length} switches in ${spanSec}s)`, { dur: spanSec });
+      recentScreenNavs = [];
+    }
+  }
+};
+
+if (role === 'nana') {
+  window.addEventListener('error', (ev) => {
+    const msg = ev?.message || ev?.error?.message || 'Script error';
+    const src = ev?.filename ? String(ev.filename).split('/').pop()?.split('?')[0] : '';
+    const loc = src ? `${src}:${ev.lineno || 0}` : '';
+    logDiagEvent('err', 'js_error', `${msg}${loc ? ` (${loc})` : ''}`);
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    const reason = ev?.reason?.message || String(ev?.reason || 'Promise rejected');
+    logDiagEvent('err', 'promise_rej', reason);
+  });
+}
+
+function getFiltered48hEntries(snapObj) {
+  const cutoff = Date.now() - DIAG_WINDOW_MS;
+  return Object.entries(snapObj || {})
+    .filter(([, v]) => v && typeof v === 'object' && Number(v.ts || 0) >= cutoff)
+    .sort((a, b) => Number(b[1].ts || 0) - Number(a[1].ts || 0));
+}
+
+function build48hDiagnosticReport() {
+  const nowStr = new Date().toLocaleString('en-GB', { hour12: false });
+  const p = state.presenceSnap || {};
+  const diagEntries = getFiltered48hEntries(state.diagLogSnap);
+  const uxEntries = getFiltered48hEntries(state.uxFrictionSnap);
+
+  const countEv = (cat, ev) => diagEntries.filter(([, v]) => v.cat === cat && (!ev || v.ev === ev)).length;
+  const callOut = countEv('call', 'outgoing');
+  const callAns = countEv('call', 'answered');
+  const callMiss = countEv('call', 'missed');
+  const callEnds = diagEntries.filter(([, v]) => v.cat === 'call' && v.ev === 'ended');
+  const avgCallSec = callEnds.length
+    ? Math.round(callEnds.reduce((s, [, v]) => s + Number(v.dur || 0), 0) / callEnds.length)
+    : 0;
+
+  const chatOpens = diagEntries.filter(([, v]) => v.cat === 'nav' && v.det === 'Family Chat').length;
+  const msgTextSent = countEv('chat', 'text_sent');
+  const msgVoiceSent = countEv('chat', 'voice_sent');
+  const photosOpened = countEv('chat', 'photos_open');
+
+  const vidPlays = countEv('media', 'vid_play');
+  const vidStops = countEv('media', 'vid_stop');
+  const radioOns = countEv('media', 'radio_on');
+  const patienceStarts = countEv('game', 'new_game');
+
+  const lines = [
+    `=== NanaPhone 48-Hour Tablet Diagnostic & Usage Report ===`,
+    `Generated: ${nowStr} | Portal Version: v${CONFIG.appVersion}`,
+    `Tablet Status: ${p.online ? 'Online' : 'Offline'} | Screen: ${p.currentScreen || 'Unknown'} | Battery: ${p.batteryLevel != null ? `${p.batteryLevel}% (${p.isCharging ? 'Charging' : 'Unplugged'})` : 'Unknown'} | LowPower: ${p.lowPowerMode ? 'ON' : 'OFF'}`,
+    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 350}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 5}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
+    ``,
+    `--- 48h Usage Summary ---`,
+    `  Calls: ${callOut} outgoing, ${callAns} answered, ${callMiss} missed${callEnds.length ? ` (avg ${avgCallSec}s)` : ''}`,
+    `  Family Chat: ${chatOpens} opens, ${msgTextSent} text sent, ${msgVoiceSent} voice sent, ${photosOpened} photo/video browser opens`,
+    `  Entertainment: ${vidPlays} video starts (${vidStops} stops), ${radioOns} radio starts, ${patienceStarts} Patience games`
+  ];
+
+  // Screen visits breakdown
+  const screenCounts = {};
+  diagEntries.filter(([, v]) => v.cat === 'nav' && v.ev === 'screen').forEach(([, v]) => {
+    const s = v.det || 'Unknown';
+    screenCounts[s] = (screenCounts[s] || 0) + 1;
+  });
+  const screenSummary = Object.entries(screenCounts).sort((a, b) => b[1] - a[1]).map(([s, c]) => `${s}=${c}`).join(', ');
+  if (screenSummary) lines.push(`  Screens visited: ${screenSummary}`);
+
+  // Struggle signals
+  const struggleEntries = diagEntries.filter(([, v]) => v.cat === 'struggle');
+  const struggleCounts = {};
+  struggleEntries.forEach(([, v]) => {
+    struggleCounts[v.ev] = (struggleCounts[v.ev] || 0) + 1;
+  });
+  lines.push(``, `--- Struggle Signals (Last 48h: ${struggleEntries.length} + ${uxEntries.length} UX friction events) ---`);
+  if (struggleEntries.length) {
+    lines.push(`  Detected patterns: ${Object.entries(struggleCounts).map(([k, c]) => `${k}=${c}`).join(', ')}`);
+  } else {
+    lines.push(`  Detected patterns: None`);
+  }
+
+  // Top UX friction hotspots in last 48h
+  const hotspotMap = new Map();
+  uxEntries.forEach(([, v]) => {
+    const hKey = `[${v.kind || 'other'}] (${v.screen || 'Unknown'}) ${v.detail || ''}`;
+    hotspotMap.set(hKey, (hotspotMap.get(hKey) || 0) + 1);
+  });
+  const topHotspots = Array.from(hotspotMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  if (topHotspots.length) {
+    lines.push(`  Top UX Friction Hotspots (48h):`);
+    topHotspots.forEach(([label, cnt], idx) => lines.push(`    ${idx + 1}. (${cnt}x) ${label}`));
+  }
+
+  // Broken features & errors
+  const errEntries = diagEntries.filter(([, v]) => v.cat === 'err');
+  const videoIssues = Object.values(state.videoIssuesSnap || {}).filter(Boolean);
+  lines.push(``, `--- Broken Features & Errors (Last 48h: ${errEntries.length} errors, ${videoIssues.length} active video alerts) ---`);
+  if (videoIssues.length) {
+    videoIssues.slice(0, 10).forEach(vi => {
+      const t = vi.timestamp ? new Date(Number(vi.timestamp)).toLocaleString('en-GB', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+      lines.push(`  [VIDEO ALERT${t ? ` ${t}` : ''}] ${vi.title || 'Video'}: ${vi.reason || 'error'}`);
+    });
+  }
+  if (errEntries.length) {
+    errEntries.slice(0, 25).forEach(([, v]) => {
+      const d = new Date(Number(v.ts));
+      const tStr = Number.isFinite(d.getTime()) ? d.toLocaleString('en-GB', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '--';
+      lines.push(`  [${tStr}] [${v.ev}] (${v.scr || '?'}) ${v.det || ''}`);
+    });
+  } else if (!videoIssues.length) {
+    lines.push(`  (No errors or broken features detected in last 48h)`);
+  }
+
+  // Unified 48h chronological timeline (newest first, capped at 180 lines)
+  const combined = [
+    ...diagEntries.map(([, v]) => ({
+      ts: Number(v.ts || 0),
+      tag: `${String(v.cat || '').toUpperCase()}:${v.ev || ''}`,
+      scr: v.scr || '',
+      det: v.det || '',
+      dur: v.dur
+    })),
+    ...uxEntries.map(([, v]) => ({
+      ts: Number(v.ts || 0),
+      tag: `UX:${v.kind || 'info'}`,
+      scr: v.screen || '',
+      det: v.detail || '',
+      dur: null
+    }))
+  ].sort((a, b) => b.ts - a.ts).slice(0, 180);
+
+  lines.push(``, `--- Unified 48h Timeline (newest first, ${combined.length} events) ---`);
+  if (!combined.length) {
+    lines.push(`  (No events logged in the last 48 hours yet)`);
+  } else {
+    combined.forEach(item => {
+      const d = new Date(item.ts);
+      const tStr = Number.isFinite(d.getTime())
+        ? d.toLocaleString('en-GB', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+        : '--';
+      const durTxt = (typeof item.dur === 'number') ? ` [${item.dur}s]` : '';
+      lines.push(`  [${tStr}] [${item.tag}] (${item.scr}) ${item.det}${durTxt}`);
+    });
+  }
+
+  return lines.join('\n');
+}
+
+window.copy48hDiagReport = async () => {
+  const report = build48hDiagnosticReport();
+  const st = $('lbl-48h-diag-status');
+  try {
+    await navigator.clipboard.writeText(report);
+    if (st) {
+      st.innerText = '✅ Copied 48h report!';
+      setTimeout(() => { if ($('lbl-48h-diag-status')) $('lbl-48h-diag-status').innerText = ''; }, 3500);
+    }
+  } catch (_) {
+    window.prompt('Copy the 48-hour diagnostic report below:', report);
+  }
+};
+
+window.download48hDiagReport = (fmt = 'txt') => {
+  const diagEntries = getFiltered48hEntries(state.diagLogSnap);
+  const uxEntries = getFiltered48hEntries(state.uxFrictionSnap);
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  let content = '';
+  let mime = 'text/plain;charset=utf-8';
+  let ext = 'txt';
+
+  if (fmt === 'json') {
+    ext = 'json';
+    mime = 'application/json;charset=utf-8';
+    content = JSON.stringify({
+      generatedAt: new Date().toISOString(),
+      windowHours: 48,
+      portalVersion: CONFIG.appVersion,
+      tabletStatus: state.presenceSnap || {},
+      videoIssues: Object.values(state.videoIssuesSnap || {}),
+      diagEvents: diagEntries.map(([, v]) => v),
+      uxFrictionEvents: uxEntries.map(([, v]) => v)
+    }, null, 2);
+  } else {
+    content = build48hDiagnosticReport();
+  }
+
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `nanaphone-48h-report-${stamp}.${ext}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const st = $('lbl-48h-diag-status');
+  if (st) {
+    st.innerText = `✅ Downloaded .${ext}`;
+    setTimeout(() => { if ($('lbl-48h-diag-status')) $('lbl-48h-diag-status').innerText = ''; }, 3500);
+  }
+};
+
+window.clear48hDiagLog = async () => {
+  if (!isAdminFamilyMember) return;
+  try {
+    await remove(refs.diagLog);
+    state.diagLogSnap = {};
+    renderRyan48hDiagCard();
+  } catch (_) {}
+};
+
+let lastPruneDiagMs = 0;
+function pruneOldDiagEntriesIfNeeded(snapObj) {
+  if (!isAdminFamilyMember) return;
+  const now = Date.now();
+  if (now - lastPruneDiagMs < 300000) return;
+  const cutoff = now - DIAG_WINDOW_MS;
+  const patch = {};
+  let count = 0;
+  Object.entries(snapObj || {}).forEach(([k, v]) => {
+    if (!v || Number(v.ts || 0) < cutoff) {
+      patch[k] = null;
+      count++;
+    }
+  });
+  if (count > 0) {
+    lastPruneDiagMs = now;
+    update(refs.diagLog, patch).catch(() => {});
+  }
+}
+
+function renderRyan48hDiagCard() {
+  if (role !== 'family' || !isAdminFamilyMember) return;
+  const mount = $('ryan-48h-diag-mount');
+  if (!mount) return;
+
+  const diagEntries = getFiltered48hEntries(state.diagLogSnap);
+  const uxEntries = getFiltered48hEntries(state.uxFrictionSnap);
+  const errCount = diagEntries.filter(([, v]) => v.cat === 'err').length + Object.keys(state.videoIssuesSnap || {}).length;
+  const struggleCount = diagEntries.filter(([, v]) => v.cat === 'struggle').length;
+  const callCount = diagEntries.filter(([, v]) => v.cat === 'call' && (v.ev === 'outgoing' || v.ev === 'answered')).length;
+
+  mount.innerHTML = `
+    <div class="settings-card">
+      <div class="settings-label"><span>📊 48-Hour Tablet Diagnostic &amp; Usage Log</span><span id="lbl-48h-diag-status" style="font-size:0.84rem;color:#4ade80;"></span></div>
+      <div class="settings-sub" style="margin-bottom:8px;">
+        Last 48h: <b>${diagEntries.length + uxEntries.length}</b> events • <b>${callCount}</b> calls • <b>${struggleCount}</b> struggle signals • <b style="color:${errCount ? '#fca5a5' : '#4ade80'};">${errCount}</b> errors/alerts
+      </div>
+      <div class="opt-row">
+        <button type="button" class="opt-btn" style="background:#059669;border-color:#6ee7b7;color:#fff;font-weight:800;" onclick="copy48hDiagReport()">📋 Copy 48h Report</button>
+        <button type="button" class="opt-btn" style="flex:0;padding:6px 11px;font-size:0.84rem;" onclick="download48hDiagReport('txt')">⬇️ .txt</button>
+        <button type="button" class="opt-btn" style="flex:0;padding:6px 11px;font-size:0.84rem;" onclick="download48hDiagReport('json')">⬇️ .json</button>
+        <button type="button" class="opt-btn" style="flex:0;padding:6px 10px;font-size:0.84rem;background:#334155;" onclick="if(confirm('Clear the 48-hour diagnostic log?')) clear48hDiagLog()">🧹 Clear</button>
+      </div>
+    </div>
+  `;
+}
+
 if (role === 'family') {
   onValue(refs.presence, snap => {
     state.presenceSnap = snap.val() || {};
@@ -2511,6 +2855,7 @@ if (role === 'family') {
   if (isAdminFamilyMember) {
     hooks.onSettingsChanged.push(renderRyanControlsInsights);
     hooks.onSettingsChanged.push(renderRyanUxFrictionAndHelper);
+    hooks.onSettingsChanged.push(renderRyan48hDiagCard);
     onValue(refs.dailyUsage, snap => {
       state.dailyUsageSnap = snap.val() || {};
       renderRyanControlsInsights();
@@ -2518,10 +2863,17 @@ if (role === 'family') {
     onValue(refs.videoIssues, snap => {
       state.videoIssuesSnap = snap.val() || {};
       renderRyanControlsInsights();
+      renderRyan48hDiagCard();
     });
     onValue(query(refs.uxFriction, limitToLast(UX_LOG_LIMIT)), snap => {
       state.uxFrictionSnap = snap.val() || {};
       renderRyanUxFrictionAndHelper();
+      renderRyan48hDiagCard();
+    });
+    onValue(query(refs.diagLog, limitToLast(DIAG_LOG_LIMIT)), snap => {
+      state.diagLogSnap = snap.val() || {};
+      pruneOldDiagEntriesIfNeeded(state.diagLogSnap);
+      renderRyan48hDiagCard();
     });
   }
   setInterval(() => {

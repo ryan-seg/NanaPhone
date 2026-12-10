@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast } from "./nana-core.js?v=2.9.25";
+import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast } from "./nana-core.js?v=2.9.26";
 
 const {
   SERVICE_TOKEN, PORTAL_NODE_ID, GOOGLE_SCRIPT_URL,
@@ -650,12 +650,22 @@ async function runGuidedStarTour(featureKey, startPt, steps, isSilent) {
   if (token === guidedStarRunToken) cancelGuidedStarTour();
 }
 
+let popupShownAtMs = 0;
+
 window.submitNanaQuestionAnswer = async (choice) => {
   if (!activeQuestionData || activeQuestionData.status !== 'pending') return;
   const qData = activeQuestionData;
   activeQuestionData = { ...activeQuestionData, status: 'answered' };
   const yesBtnCenter = choice === 'YES' ? getElementCenter(document.querySelector('#nana-question-modal .q-yes-btn')) : null;
   $('nana-question-modal').style.display = 'none';
+  if (popupShownAtMs > 0) {
+    const hesitateSec = Math.round((Date.now() - popupShownAtMs) / 1000);
+    popupShownAtMs = 0;
+    NanaCore.markDiagMeaningfulAction?.();
+    if (hesitateSec >= 15) {
+      NanaCore.logDiagEvent?.('struggle', 'popup_hesitation', `${qData.type || 'question'} (${choice} after ${hesitateSec}s)`, { dur: hesitateSec });
+    }
+  }
   if (isQuestionExpired(qData)) {
     await expireQuestionIfNeeded(qData);
     return;
@@ -829,6 +839,7 @@ function showNanaQuestionPopup() {
     if (q.type !== 'next_video_prompt') {
       hooks.pauseVideo?.('question_popup');
     }
+    popupShownAtMs = Date.now();
     const isSilent = !!(q.silent || !settings.speakQuestions);
     const badgeMap = {
       leave_video_prompt: '🎬 Leave Video Player?',
