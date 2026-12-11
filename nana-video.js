@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, update, push, onValue } from "./nana-core.js?v=2.9.26";
+import { $, NanaCore, esc, askNana, update, push, onValue } from "./nana-core.js?v=2.9.27";
 
 const { role, isAdminFamilyMember, senderName, refs, settings, state, hooks, showScreen, CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID } = NanaCore;
 // Strictly limit queue editing/adding/deleting/sorting to Admin (Ryan); other family members can only Play, Pause & Make Active
@@ -474,8 +474,13 @@ function startOrResumeVideo() {
 }
 hooks.resumeVideo = startOrResumeVideo;
 
-window.handleVideoStageTap = (ev) => {
-  if (ev) ev.stopPropagation();
+let lastVideoToggleMs = 0;
+
+function performVideoPlayPauseToggle(pauseReason) {
+  const now = Date.now();
+  if (now - lastVideoToggleMs < 600) return;
+  lastVideoToggleMs = now;
+
   const curItem = getCurrentQueueItem();
   if (!videoEl || !curItem) return syncVideoUI('No video in queue yet');
   if (role === 'nana' && NanaCore.isVideoBlockedByLowPower?.()) {
@@ -483,20 +488,23 @@ window.handleVideoStageTap = (ev) => {
     speakUnpluggedVideoNotice();
     return;
   }
-  if (!videoEl.paused) pauseVideoAndSavePosition('screen_touch');
-  else startOrResumeVideo();
+  if (!videoEl.paused) {
+    pauseVideoAndSavePosition(pauseReason);
+  } else {
+    if (videoEl.error) {
+      try { videoEl.load(); } catch (_) {}
+    }
+    startOrResumeVideo();
+  }
+}
+
+window.handleVideoStageTap = (ev) => {
+  if (ev) ev.stopPropagation();
+  performVideoPlayPauseToggle('screen_touch');
 };
 
 window.toggleNanaVideoPlayback = () => {
-  const curItem = getCurrentQueueItem();
-  if (!videoEl || !curItem) return syncVideoUI('No video in queue yet');
-  if (role === 'nana' && NanaCore.isVideoBlockedByLowPower?.()) {
-    pauseVideoAndSavePosition('low_power_unplugged');
-    speakUnpluggedVideoNotice();
-    return;
-  }
-  if (!videoEl.paused) pauseVideoAndSavePosition('button_tap');
-  else startOrResumeVideo();
+  performVideoPlayPauseToggle('button_tap');
 };
 
 // Prompt Yes/No before restarting from the beginning of the episode
@@ -762,11 +770,27 @@ if (videoEl) {
       }, 2500);
       return;
     }
-    syncVideoUI('⚠️ Could not load video file — check video URL or format');
+    syncVideoUI('⚠️ Could not load video file — tap screen to try again');
     if (role === 'nana' && state.streamData.state === 'playing') {
       handleBrokenOrStalledVideo(errReason);
     }
   });
+
+  if (role === 'nana' && NanaCore.bindFeatherTap) {
+    const stageEl = $('video-stage-touch');
+    if (stageEl) {
+      stageEl.onclick = null;
+      stageEl.removeAttribute('onclick');
+      NanaCore.bindFeatherTap(stageEl, (ev) => window.handleVideoStageTap(ev), { instant: true });
+    }
+    document.querySelectorAll('.video-bottom-bar button[onclick]').forEach(btn => {
+      const orig = btn.onclick;
+      if (typeof orig !== 'function') return;
+      btn.onclick = null;
+      btn.removeAttribute('onclick');
+      NanaCore.bindFeatherTap(btn, (ev) => orig.call(btn, ev), { instant: true });
+    });
+  }
 }
 
 // --- 4. FAMILY ADMIN DRAWER (RYAN ONLY) & FAMILY QUEUE SELECTION ---

@@ -1,5 +1,5 @@
 :root {
-  --nana-styles-version: "2.9.26";
+  --nana-styles-version: "2.9.27";
   --bg-main: #090d16; --bg-panel: #17212b; --bg-card: #1e293b; --bg-nameplate: #0f172a;
   --text-main: #ffffff; --text-accent: #fef08a; --text-muted: #cbd5e1;
   --border-main: #94a3b8; --border-accent: #facc15;
@@ -493,11 +493,15 @@ body.role-family #chat-photo-browser-overlay { padding: 14px 16px 20px 16px; }
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 #nana-video-el { width: 100%; height: 100%; object-fit: contain; background: #000; pointer-events: none; }
 #nana-video-el::cue { background: rgba(0,0,0,0.85); color: #fef08a; font-size: 2.1rem; font-weight: 900; text-shadow: 2px 2px 4px #000; }
-#video-tap-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(0,0,0,0.68); color: #fef08a; font-size: clamp(1.8rem, 3.2vw, 2.7rem); font-weight: 900; text-align: center; padding: 24px; gap: 12px; transition: opacity 0.2s; }
+#video-tap-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(0,0,0,0.68); color: #fef08a; font-size: clamp(1.8rem, 3.2vw, 2.7rem); font-weight: 900; text-align: center; padding: 24px; gap: 12px; transition: opacity 0.2s; touch-action: none; user-select: none; -webkit-user-select: none; }
 #video-tap-overlay.playing-hidden { opacity: 0; pointer-events: none; }
 
 /* Clean Single-Row Video Bottom Control Bar */
@@ -514,6 +518,13 @@ body.role-family #chat-photo-browser-overlay { padding: 14px 16px 20px 16px; }
   flex-shrink: 0;
   flex-wrap: nowrap;
   transition: all 0.25s ease;
+  touch-action: manipulation;
+}
+.video-bottom-bar button {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .video-bottom-bar > div {

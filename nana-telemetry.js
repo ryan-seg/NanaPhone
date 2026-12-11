@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.26";
+} from "./nana-core.js?v=2.9.27";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -1955,6 +1955,14 @@ let lastUxWriteMs = 0;
 let lastUxDedupKey = '';
 let lastUxDedupMs = 0;
 
+function stripUndefinedShallow(obj) {
+  const out = {};
+  Object.entries(obj || {}).forEach(([k, v]) => {
+    if (v !== undefined) out[k] = v;
+  });
+  return out;
+}
+
 export function logUxFriction(kind, detail, extra = {}) {
   if (role !== 'nana') return;
   if (NanaCore.isTelemetryPaused?.()) return;
@@ -1968,15 +1976,17 @@ export function logUxFriction(kind, detail, extra = {}) {
   lastUxDedupKey = dedupKey;
   lastUxDedupMs = now;
 
-  const payload = {
+  const payload = stripUndefinedShallow({
     ts: now,
     ver: CONFIG.appVersion || '',
     kind: cleanKind,
     detail: cleanDetail,
     screen: getNanaCurrentScreenState(),
     ...extra
-  };
-  push(refs.uxFriction, payload).catch(() => {});
+  });
+  try {
+    push(refs.uxFriction, payload).catch(() => {});
+  } catch (_) {}
 }
 NanaCore.logUxFriction = logUxFriction;
 
@@ -1991,10 +2001,23 @@ if (role === 'nana') {
     return `${tag}${id || cls}`.slice(0, 36);
   };
 
+  const getTopmostUxScopeRoot = () => {
+    const modalIds = ['confirm-modal', 'nana-question-modal', 'chat-photo-browser-overlay', 'care-home-staff-modal', 'bulletin-modal'];
+    for (const id of modalIds) {
+      const m = $(id);
+      if (m && getComputedStyle(m).display !== 'none') return m;
+    }
+    return document.querySelector('.screen.active') || document.body;
+  };
+
   const findNearestControlInfo = (x, y) => {
+    const scopeRoot = getTopmostUxScopeRoot();
     let best = null;
     let bestDist = 140;
-    document.querySelectorAll('button, .family-card, .nav-pill-btn, .staff-pill, .tg-text-display, .message-ticker-bar, .tg-send-btn, .chat-photos-btn').forEach(el => {
+    scopeRoot.querySelectorAll('button, .family-card, .nav-pill-btn, .staff-pill, .tg-text-display, .message-ticker-bar, .tg-send-btn, .chat-photos-btn').forEach(el => {
+      if (!el.getClientRects().length) return;
+      const cs = getComputedStyle(el);
+      if (cs.visibility === 'hidden' || cs.opacity === '0') return;
       const r = el.getBoundingClientRect();
       if (!r || r.width <= 0 || r.height <= 0) return;
       const cx = Math.max(r.left, Math.min(x, r.right));
@@ -2062,6 +2085,7 @@ if (role === 'nana') {
 
     const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
     if (dist > 18) return; // Ignore scroll/drag gestures
+    if (start.target?.closest?.('.nana-spider-root')) return; // Solitaire tracks its own stuck_tap events
 
     const now = Date.now();
     const touchMs = Math.max(0, now - start.ts);
@@ -2092,18 +2116,20 @@ if (role === 'nana') {
 
     // 2. Dead-zone tap detection (tapped non-interactive text/background)
     if (!interactive) {
+      if (start.target?.closest?.('#bulletin-posts-container')) return; // Reading/scrolling chat messages is normal
       const near = findNearestControlInfo(e.clientX, e.clientY);
       const detail = near
         ? `Tapped ${near.distPx}px ${near.dir} "${near.label}"`
         : 'Tapped non-button area';
-      logUxFriction('dead_tap', detail, {
+      const extraPayload = {
         xPct,
         yPct,
         touchMs,
-        nearestDistPx: near ? near.distPx : undefined,
         targetEl: describeElementBrief(start.target),
         pointerType: start.pointerType
-      });
+      };
+      if (near) extraPayload.nearestDistPx = near.distPx;
+      logUxFriction('dead_tap', detail, extraPayload);
     }
   }, { capture: true, passive: true });
 
@@ -2507,6 +2533,7 @@ function renderRyanUxFrictionAndHelper() {
 const DIAG_LOG_LIMIT = 300;
 const DIAG_WINDOW_MS = 48 * 60 * 60 * 1000;
 let lastDiagWriteMs = 0;
+let lastDiagNavWriteMs = 0;
 let lastDiagDedupKey = '';
 let lastDiagDedupMs = 0;
 
@@ -2518,26 +2545,34 @@ export function logDiagEvent(cat, ev, detail = '', extra = {}) {
   const cEv = String(ev || 'event').slice(0, 28);
   const cDet = String(detail || '').trim().slice(0, 110);
   const dedupKey = `${cCat}|${cEv}|${cDet}`;
-  const dedupWindow = (cCat === 'nav' && cEv === 'screen') ? 1500 : 15000;
+  const isNav = (cCat === 'nav' && cEv === 'screen');
+  const dedupWindow = isNav ? 1500 : 15000;
   if (dedupKey === lastDiagDedupKey && (now - lastDiagDedupMs < dedupWindow)) return;
-  if (now - lastDiagWriteMs < 400) return;
+  if (isNav) {
+    if (now - lastDiagNavWriteMs < 400) return;
+    lastDiagNavWriteMs = now;
+  } else {
+    if (now - lastDiagWriteMs < 250) return;
+    lastDiagWriteMs = now;
+  }
 
-  lastDiagWriteMs = now;
   lastDiagDedupKey = dedupKey;
   lastDiagDedupMs = now;
 
-  const payload = {
+  const payload = stripUndefinedShallow({
     ts: now,
     ver: CONFIG.appVersion || '',
     cat: cCat,
     ev: cEv,
     scr: getNanaCurrentScreenState(),
     det: cDet
-  };
+  });
   if (typeof extra.dur === 'number' && Number.isFinite(extra.dur)) {
     payload.dur = Math.max(0, Math.round(extra.dur));
   }
-  push(refs.diagLog, payload).catch(() => {});
+  try {
+    push(refs.diagLog, payload).catch(() => {});
+  } catch (_) {}
 }
 NanaCore.logDiagEvent = logDiagEvent;
 
@@ -2620,20 +2655,20 @@ function build48hDiagnosticReport() {
   const callOut = countEv('call', 'outgoing');
   const callAns = countEv('call', 'answered');
   const callMiss = countEv('call', 'missed');
-  const callEnds = diagEntries.filter(([, v]) => v.cat === 'call' && v.ev === 'ended');
+  const callEnds = diagEntries.filter(([, v]) => v.cat === 'call' && v.ev === 'ended' && Number(v.dur || 0) > 0 && Number(v.dur || 0) <= 14400);
   const avgCallSec = callEnds.length
     ? Math.round(callEnds.reduce((s, [, v]) => s + Number(v.dur || 0), 0) / callEnds.length)
     : 0;
 
-  const chatOpens = diagEntries.filter(([, v]) => v.cat === 'nav' && v.det === 'Family Chat').length;
+  const chatOpens = diagEntries.filter(([, v]) => v.cat === 'nav' && (v.det === 'chat' || v.det === 'Family Chat')).length;
   const msgTextSent = countEv('chat', 'text_sent');
   const msgVoiceSent = countEv('chat', 'voice_sent');
   const photosOpened = countEv('chat', 'photos_open');
 
-  const vidPlays = countEv('media', 'vid_play');
+  const vidPlays = countEv('media', 'vid_play') || diagEntries.filter(([, v]) => v.cat === 'nav' && v.det === 'video_playing').length;
   const vidStops = countEv('media', 'vid_stop');
-  const radioOns = countEv('media', 'radio_on');
-  const patienceStarts = countEv('game', 'new_game');
+  const radioOns = countEv('media', 'radio_on') || diagEntries.filter(([, v]) => v.cat === 'nav' && v.det === 'radio').length;
+  const patienceStarts = countEv('game', 'new_game') || diagEntries.filter(([, v]) => v.cat === 'nav' && v.det === 'patience').length;
 
   const lines = [
     `=== NanaPhone 48-Hour Tablet Diagnostic & Usage Report ===`,
