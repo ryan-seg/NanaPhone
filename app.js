@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.26";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.26";
+} from "./nana-core.js?v=2.9.27";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.27";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -1174,8 +1174,18 @@ let pendingOutboundCall = null;
 let recentNanaOutgoingMs = [];
 let nanaCallConnectedAtMs = 0;
 
+function flushNanaCallEndedDiag() {
+  if (role !== 'nana' || nanaCallConnectedAtMs <= 0) return;
+  const durSec = Math.round((Date.now() - nanaCallConnectedAtMs) / 1000);
+  nanaCallConnectedAtMs = 0;
+  if (durSec > 0 && durSec <= 14400) {
+    NanaCore.logDiagEvent?.('call', 'ended', `Call ended (${durSec}s)`, { dur: durSec });
+  }
+}
+
 async function startCallFromNana(member) {
   if (!settings.callingEnabled || isHiddenFromNana(member.id)) return;
+  nanaCallConnectedAtMs = 0;
   const nowMs = Date.now();
   recentNanaOutgoingMs = recentNanaOutgoingMs.filter(t => (nowMs - t) < 120000);
   recentNanaOutgoingMs.push(nowMs);
@@ -1362,11 +1372,7 @@ async function executeEndCallCleanup() {
   set(refs.callState, { status: 'idle', timestamp: Date.now() }).catch(() => {});
   await destroyDailyRoom();
   logCall('ended');
-  if (role === 'nana' && nanaCallConnectedAtMs > 0) {
-    const durSec = Math.round((Date.now() - nanaCallConnectedAtMs) / 1000);
-    nanaCallConnectedAtMs = 0;
-    NanaCore.logDiagEvent?.('call', 'ended', `Call ended (${durSec}s)`, { dur: durSec });
-  }
+  flushNanaCallEndedDiag();
   if (role === 'family') {
     showScreen('family-screen');
   } else if (state.returnToVideoAfterCall) {
@@ -1594,6 +1600,7 @@ onValue(refs.callState, snap => {
   if (data.status === 'idle') {
     clearTimeout(jitterHoldTimer);
     if ($('end-call-confirm-modal')) $('end-call-confirm-modal').style.display = 'none';
+    flushNanaCallEndedDiag();
   } else if (isActiveNanaTab || isActiveFamilyTab) {
     $('bulletin-modal').style.display = 'none';
     window.closeChatPhotoBrowser?.();

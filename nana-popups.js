@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast } from "./nana-core.js?v=2.9.26";
+import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast } from "./nana-core.js?v=2.9.27";
 
 const {
   SERVICE_TOKEN, PORTAL_NODE_ID, GOOGLE_SCRIPT_URL,
@@ -662,7 +662,7 @@ window.submitNanaQuestionAnswer = async (choice) => {
     const hesitateSec = Math.round((Date.now() - popupShownAtMs) / 1000);
     popupShownAtMs = 0;
     NanaCore.markDiagMeaningfulAction?.();
-    if (hesitateSec >= 15) {
+    if (hesitateSec >= 15 && hesitateSec <= 180) {
       NanaCore.logDiagEvent?.('struggle', 'popup_hesitation', `${qData.type || 'question'} (${choice} after ${hesitateSec}s)`, { dur: hesitateSec });
     }
   }
