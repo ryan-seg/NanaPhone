@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.28";
+} from "./nana-core.js?v=2.9.29";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -187,7 +187,7 @@ const fmtDelay = (sec) => {
           <div class="settings-sub" style="margin-bottom:4px;">📹 Video Call Voice Volume (On Nana's Tablet Speaker):</div>
           <div class="opt-row" style="margin-bottom:8px;">${optBtns('callVolume', [[30,'30%'],[50,'50%'],[70,'70%'],[85,'85%'],[100,'100%']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">🎻 Classic FM Radio Volume:</div>
-          <div class="opt-row" style="margin-bottom:8px;">${optBtns('radioVolume', [[25,'25%'],[45,'45%'],[60,'60%'],[75,'75%'],[90,'90%'],[100,'100%']])}</div>
+          <div class="opt-row" style="margin-bottom:8px;">${optBtns('radioVolume', [[5,'5%'],[10,'10%'],[15,'15%'],[25,'25%'],[45,'45%'],[60,'60%'],[75,'75%'],[90,'90%'],[100,'100%']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">🔔 Incoming Call Ringing Volume:</div>
           <div class="opt-row">${optBtns('ringVolume', [[30,'30%'],[50,'50%'],[70,'70%'],[85,'85%'],[100,'100%']])}</div>
         </div>
@@ -760,7 +760,7 @@ window.updateSetting = async (key, value) => {
 window.toggleSetting = (key) => window.updateSetting(key, !settings[key]);
 window.setCallingEnabled = (on) => window.updateSetting('callingEnabled', !!on);
 window.stepNanaCallVolume = (delta) => window.updateSetting('callVolume', Math.max(25, Math.min(100, (Number(settings.callVolume) || 85) + delta)));
-window.adjustNanaRadioVolume = (delta) => window.updateSetting('radioVolume', Math.max(15, Math.min(100, (Number(settings.radioVolume ?? 75)) + delta)));
+window.adjustNanaRadioVolume = (delta) => window.updateSetting('radioVolume', Math.max(2, Math.min(100, (Number(settings.radioVolume ?? 75)) + delta)));
 
 window.setFamilyQuestionSilentMode = (silent) => {
   state.familyComposerSilent = !!silent;
@@ -978,7 +978,7 @@ export function refreshSettingsUI() {
     }
   }
 
-  const sCall = Math.min(1.0, Math.max(0.2, callVol / 100)), sRad = Math.min(1.0, Math.max(0.15, radVol / 100));
+  const sCall = Math.min(1.0, Math.max(0.2, callVol / 100)), sRad = Math.min(1.0, Math.max(0.02, radVol / 100));
   if ($('remote-audio')) $('remote-audio').volume = role === 'nana' ? sCall : 1.0;
   if ($('remote-video') && role === 'nana') $('remote-video').volume = 0;
   if ($('nana-radio-stream') && role === 'nana') $('nana-radio-stream').volume = sRad;

@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, update, push, onValue } from "./nana-core.js?v=2.9.28";
+import { $, NanaCore, esc, askNana, update, push, onValue } from "./nana-core.js?v=2.9.29";
 
 const { role, isAdminFamilyMember, senderName, refs, settings, state, hooks, showScreen, CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID } = NanaCore;
 // Strictly limit queue editing/adding/deleting/sorting to Admin (Ryan); other family members can only Play, Pause & Make Active
@@ -139,14 +139,14 @@ const getViewCountForItem = (item, data = state.streamData) =>
   item ? Number(data.viewCounts?.[item.id] ?? item.views ?? 0) : 0;
 
 function applyVideoVolume(volPct) {
-  const vol = Math.max(10, Math.min(100, Number(volPct ?? settings.videoVolume) || 80));
+  const vol = Math.max(5, Math.min(100, Number(volPct ?? settings.videoVolume) || 80));
   settings.videoVolume = vol;
   if ($('nana-video-vol-display')) $('nana-video-vol-display').innerText = `${vol}%`;
-  if (videoEl) videoEl.volume = Math.min(1.0, Math.max(0.1, vol / 100));
+  if (videoEl) videoEl.volume = Math.min(1.0, Math.max(0.05, vol / 100));
 }
 
 window.adjustNanaVideoVolume = async (delta) => {
-  const nextVol = Math.max(10, Math.min(100, (Number(settings.videoVolume) || 80) + delta));
+  const nextVol = Math.max(5, Math.min(100, (Number(settings.videoVolume) || 80) + delta));
   applyVideoVolume(nextVol);
   await update(refs.settings, { videoVolume: nextVol });
 };

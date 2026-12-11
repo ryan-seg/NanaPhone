@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.28";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.28";
+} from "./nana-core.js?v=2.9.29";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.29";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -575,7 +575,7 @@ function startLocalRadioStream() {
   state.isRadioPlaying = true;
   window.wakeScreenAndResetDimTimer?.();
   radioPlayer.muted = false;
-  radioPlayer.volume = Math.min(1.0, Math.max(0.15, (Number(settings.radioVolume ?? 75)) / 100));
+  radioPlayer.volume = Math.min(1.0, Math.max(0.02, (Number(settings.radioVolume ?? 75)) / 100));
   radioPlayer.src = CONFIG.classicFmStream;
   updateRadioButtonsUI(true);
   radioPlayer.play().then(() => {

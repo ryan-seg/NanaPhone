@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.28";
+} from "./nana-core.js?v=2.9.29";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
