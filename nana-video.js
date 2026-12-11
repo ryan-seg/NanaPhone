@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, update, push, onValue } from "./nana-core.js?v=2.9.27";
+import { $, NanaCore, esc, askNana, update, push, onValue } from "./nana-core.js?v=2.9.28";
 
 const { role, isAdminFamilyMember, senderName, refs, settings, state, hooks, showScreen, CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID } = NanaCore;
 // Strictly limit queue editing/adding/deleting/sorting to Admin (Ryan); other family members can only Play, Pause & Make Active
@@ -24,7 +24,8 @@ let lastVideoProgressMs = 0;
 let lastWorkingProgressStartMs = 0;
 const failedVideoIdsInRun = new Set();
 const notifiedBrokenVideoIds = new Set();
-const retriedVideoIdsInRun = new Set();
+const videoRetryCountInRun = new Map();
+const MAX_AUTO_VIDEO_RETRIES = 3;
 let videoRetryTimer = null;
 
 function resetVideoWatchdog(initialTime = -1) {
@@ -208,7 +209,7 @@ function loadQueueItemIntoVideoElement(item, forceSubReload = false) {
     if (lastLoadedVideoUrl !== item.url && item.id) {
       notifiedBrokenVideoIds.delete(item.id);
       failedVideoIdsInRun.delete(item.id);
-      retriedVideoIdsInRun.delete(item.id);
+      videoRetryCountInRun.delete(item.id);
     }
     isHandlingVideoEnd = false;
     loadedVideoItemId = item.id;
@@ -463,6 +464,10 @@ function startOrResumeVideo() {
       if (myPlayToken !== playAttemptToken || loadedVideoItemId !== item.id) return;
       if (err?.name === 'AbortError' || (state.currentState && state.currentState !== 'idle')) return;
       console.warn("Video play interrupted or blocked:", err);
+      if (role === 'nana' && err?.name !== 'NotAllowedError' && state.streamData.state === 'playing') {
+        attemptVideoAutoRetryOrSkip(curItem, err?.message || 'Could not load video file');
+        return;
+      }
       syncVideoUI();
       startNormalDimCountdownOnPause();
       if (role === 'nana') {
@@ -695,7 +700,7 @@ if (role === 'nana' && videoEl) {
       if (!lastWorkingProgressStartMs) lastWorkingProgressStartMs = now;
       else if (now - lastWorkingProgressStartMs >= 3000) {
         failedVideoIdsInRun.clear();
-        retriedVideoIdsInRun.clear();
+        videoRetryCountInRun.clear();
       }
     } else {
       const activelyBuffering = videoEl.readyState < 3 && videoEl.networkState === 2;
@@ -704,10 +709,38 @@ if (role === 'nana' && videoEl) {
         const stallWhy = activelyBuffering
           ? `buffering timed out (${Math.round(stallLimitMs / 1000)}s, readyState=${videoEl.readyState})`
           : `playback stalled (readyState=${videoEl.readyState}, networkState=${videoEl.networkState})`;
-        handleBrokenOrStalledVideo(stallWhy);
+        attemptVideoAutoRetryOrSkip(curItem, stallWhy);
       }
     }
   }, 3000);
+}
+
+function attemptVideoAutoRetryOrSkip(curItem, reason = 'Could not load video file') {
+  if (role !== 'nana' || isHandlingVideoEnd) return false;
+  if (!curItem || state.streamData.state !== 'playing') return false;
+  if (state.currentState && state.currentState !== 'idle') return false;
+
+  const retriesSoFar = videoRetryCountInRun.get(curItem.item.id) || 0;
+  if (retriesSoFar < MAX_AUTO_VIDEO_RETRIES) {
+    const nextAttempt = retriesSoFar + 1;
+    videoRetryCountInRun.set(curItem.item.id, nextAttempt);
+    syncVideoUI(`⏳ Could not load video — retrying (${nextAttempt}/${MAX_AUTO_VIDEO_RETRIES})...`);
+    clearTimeout(videoRetryTimer);
+    videoRetryTimer = setTimeout(() => {
+      videoRetryTimer = null;
+      const stillSame = getCurrentQueueItem();
+      if (!stillSame || stillSame.item.id !== curItem.item.id || state.streamData.state !== 'playing') return;
+      resetVideoWatchdog(-1);
+      try {
+        videoEl.load();
+      } catch (_) {}
+      startOrResumeVideo();
+    }, 2500);
+    return true;
+  }
+
+  handleBrokenOrStalledVideo(reason);
+  return false;
 }
 
 if (videoEl) {
@@ -754,26 +787,11 @@ if (videoEl) {
   videoEl.addEventListener('error', () => {
     const errReason = describeMediaError(videoEl.error);
     const curItem = getCurrentQueueItem();
-    if (role === 'nana' && state.streamData.state === 'playing' && curItem && !retriedVideoIdsInRun.has(curItem.item.id)) {
-      retriedVideoIdsInRun.add(curItem.item.id);
-      syncVideoUI('⏳ Connection hiccup — retrying video...');
-      clearTimeout(videoRetryTimer);
-      videoRetryTimer = setTimeout(() => {
-        videoRetryTimer = null;
-        const stillSame = getCurrentQueueItem();
-        if (!stillSame || stillSame.item.id !== curItem.item.id || state.streamData.state !== 'playing') return;
-        resetVideoWatchdog(-1);
-        try {
-          videoEl.load();
-        } catch (_) {}
-        startOrResumeVideo();
-      }, 2500);
+    if (role === 'nana' && state.streamData.state === 'playing' && curItem) {
+      attemptVideoAutoRetryOrSkip(curItem, errReason);
       return;
     }
     syncVideoUI('⚠️ Could not load video file — tap screen to try again');
-    if (role === 'nana' && state.streamData.state === 'playing') {
-      handleBrokenOrStalledVideo(errReason);
-    }
   });
 
   if (role === 'nana' && NanaCore.bindFeatherTap) {
