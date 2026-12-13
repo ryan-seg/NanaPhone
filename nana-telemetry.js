@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.29";
+} from "./nana-core.js?v=2.9.30";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -1949,7 +1949,7 @@ if (role === 'nana') {
 }
 
 // --- 6. PASSIVE UX FRICTION, GUARD-REJECTION LOGGER & REMOTE HELPER ACTIONS ---
-const INTERACTIVE_UX_SEL = 'button, a, input, select, textarea, summary, [role="button"], .family-card, .nav-pill-btn, .staff-pill, .tg-text-display, .message-ticker-bar, .video-stage-box, .nana-chat-video-stage, .patience-card, #ringing-screen, #patience-board, .ch-key-btn, .nana-ss-overlay, .nana-predict-btn, .emoji-key-btn, .kb-letter-btn, .tg-send-btn, .chat-photos-btn, .cpb-close-btn, .cpb-nav-btn';
+const INTERACTIVE_UX_SEL = 'button, a, input, select, textarea, summary, [role="button"], .family-card, .nav-pill-btn, .staff-pill, .tg-text-display, .message-ticker-bar, .video-stage-box, .nana-chat-video-stage, .patience-card, #ringing-screen, #patience-board, .ch-key-btn, .nana-ss-overlay, .nana-predict-btn, .emoji-key-btn, .kb-letter-btn, .tg-send-btn, .chat-photos-btn, .cpb-close-btn, .cpb-nav-btn, .cpb-stage';
 const UX_LOG_LIMIT = 150;
 let lastUxWriteMs = 0;
 let lastUxDedupKey = '';

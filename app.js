@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.29";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.29";
+} from "./nana-core.js?v=2.9.30";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.30";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -1528,6 +1528,10 @@ function showFamilyUpdatePromptModal() {
       const url = String(val?.url || '').trim();
       const ts = Number(val?.requestedAt) || 0;
       if (!ts || !/^https?:\/\/\S+/i.test(url)) return;
+      if (!NanaCore.isTrustedApkUrl(url)) {
+        NanaCore.logDiagEvent?.('system', 'apk_update_blocked', url.slice(0, 120));
+        return;
+      }
       const lastHandled = Number(localStorage.getItem('nana_last_apk_update_at') || 0);
       if (ts <= lastHandled || (Date.now() - ts) > 10 * 60 * 1000) return;
       localStorage.setItem('nana_last_apk_update_at', String(ts));

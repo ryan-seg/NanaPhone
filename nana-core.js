@@ -1,7 +1,7 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.29";
+export const APP_VERSION = "2.9.30";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast };
@@ -51,7 +51,9 @@ if (params.get('key')) {
 const SERVICE_TOKEN = (localStorage.getItem('nana_service_token') || '').trim();
 const TEST_MODE = params.get('test') === '1';
 const role = params.get('role') || 'nana';
-const callerId = (params.get('id') || 'ryan').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'ryan';
+// Family links without an ?id= fall back to a non-admin "Family" guest (never to the admin account)
+const DEFAULT_CALLER_ID = role === 'family' ? 'family' : 'ryan';
+const callerId = (params.get('id') || DEFAULT_CALLER_ID).toLowerCase().replace(/[^a-z0-9_-]/g, '') || DEFAULT_CALLER_ID;
 const autoAnswerFromTelegram = params.get('answer') === 'true';
 const isRealAndroidTablet = !!(window.AndroidBridge || /Lenovo|TB-|Tab/i.test(navigator.userAgent));
 
@@ -193,7 +195,7 @@ export const FAMILY_NAMES = Object.fromEntries(CONFIG.familyMembers.map(m => [m.
 const resolveActiveMemberSnapshot = (membersList) => {
   const match = membersList.find(m => m.id === callerId);
   if (match) return { ...match };
-  if (params.get('id')) {
+  if (params.get('id') || role === 'family') {
     const pretty = prettifyMemberId(callerId);
     const fb = makeFallbackAvatarUrl(pretty, callerId);
     return { id: callerId, name: pretty, spokenName: pretty, photo: fb, fallback: fb, isBuiltIn: false, isCustom: true, hasProfilePhoto: false };
@@ -202,6 +204,21 @@ const resolveActiveMemberSnapshot = (membersList) => {
 };
 export const activeFamilyMember = resolveActiveMemberSnapshot(CONFIG.familyMembers);
 export const isAdminFamilyMember = (role === 'family' && callerId === 'ryan');
+
+// Remote APK installs are only accepted from this site or Ryan's own GitHub (https only)
+export function isTrustedApkUrl(url) {
+  let u;
+  try { u = new URL(String(url || '').trim()); } catch (_) { return false; }
+  if (u.protocol !== 'https:') return false;
+  const siteBase = window.location.origin + window.location.pathname.replace(/\/[^\/]*$/, '/');
+  const trustedPrefixes = [
+    siteBase,
+    'https://ryan-seg.github.io/NanaPhone/',
+    'https://github.com/ryan-seg/',
+    'https://raw.githubusercontent.com/ryan-seg/'
+  ];
+  return trustedPrefixes.some(p => u.href.toLowerCase().startsWith(p.toLowerCase()));
+}
 
 // --- 4. TEST MODE SANDBOX INTERCEPTOR ---
 if (TEST_MODE) {
@@ -555,7 +572,7 @@ export const NanaCore = {
   FAMILY_NAMES, senderName: activeFamilyMember.name,
   basePath, db, refs, settings, state, hooks, audioCtx,
   showScreen, speakMsg, isBatteryVoiceCurrentlyMuted, isLowPowerMode, isVideoBlockedByLowPower, askNana,
-  makeFallbackAvatarUrl, bindFeatherTap,
+  makeFallbackAvatarUrl, bindFeatherTap, isTrustedApkUrl,
   isNanaVideoActivelyPlaying: () => false,
   isChatVideoActivelyPlaying: () => false,
   getCurrentQueueItem: () => null

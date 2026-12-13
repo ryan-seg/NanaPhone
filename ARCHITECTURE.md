@@ -50,5 +50,5 @@ Safeguards: family pick-up is a transaction (must still be `calling_family`); ca
 - Cache-busting: bump `APP_VERSION` (core), `__NANA_PAGE_VERSION` + `?v=` in index.html, and the `--nana-styles-version` var in styles.css **together**; the footer shows a warning if they differ.
 
 ## Known open items
-- daily-js is loaded unpinned from unpkg – pin a tested version.
+- daily-js is pinned in index.html (`@0.95.0`) – bump it deliberately after testing a real call.
 - Presence times use the tablet clock (drift can show false "offline").
