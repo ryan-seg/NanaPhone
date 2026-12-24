@@ -1,7 +1,7 @@
 # MyraCall brand kit
 
 Traced from the original Nana drawing, using the version with the "how they stay in touch" icons
-(💬 messages, 📞 calls, ❤️ photos & love). In use from v2.9.33: favicon, iPhone icon, install-app icons (`manifest.webmanifest`), and the logo on the family portal, lock screen and offline page.
+(💬 messages, 📞 calls, ❤️ photos & love). In use from v2.9.34 as the app icon only: favicon, iPhone home-screen icon and install-app icons (`manifest.webmanifest`). The logo is deliberately not shown inside the app.
 `brand-kit-preview.png` shows everything at real sizes.
 
 Colours: teal `#0f5866` · gold `#e8a93a` · cream `#fbf6ec`. Wordmark: Inter ExtraBold, converted to shapes.
@@ -15,5 +15,4 @@ Colours: teal `#0f5866` · gold `#e8a93a` · cream `#fbf6ec`. Wordmark: Inter Ex
 
 ## Where it's used / still to do
 - ✅ **Favicon, iPhone icon, PWA manifest:** linked in `index.html` (manifest at the site root).
-- ✅ **Logos:** family portal header, lock screen, offline page, iPhone install steps.
 - ⏳ **APK (needs a rebuild):** copy the `notification/android/drawable-*` folders into `app/src/main/res/` and use `R.drawable.ic_stat_myracall` as the notification small icon. Use the maskable icon art as the adaptive launcher icon's foreground on a cream background.

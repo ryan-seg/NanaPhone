@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="MyraCall">
   <meta name="application-name" content="MyraCall">
   <meta name="theme-color" content="#0f5866">
-  <meta name="nanaphone-page-version" content="2.9.33">
+  <meta name="nanaphone-page-version" content="2.9.34">
   <link rel="icon" href="brand/favicon/favicon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="brand/favicon/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="apple-touch-icon" href="brand/pwa/apple-touch-icon.png">
@@ -31,7 +31,7 @@
     })();
   </script>
   <script>
-    window.__NANA_PAGE_VERSION = "2.9.33";
+    window.__NANA_PAGE_VERSION = "2.9.34";
     (function () {
       function ok() {
         var sv = (getComputedStyle(document.documentElement).getPropertyValue('--nana-styles-version') || '').replace(/["'\s]/g, '');
@@ -57,7 +57,7 @@
   <title>MyraCall</title>
   <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
   <script defer crossorigin src="https://unpkg.com/@daily-co/daily-js@0.95.0"></script>
-  <link rel="stylesheet" href="styles.css?v=2.9.33">
+  <link rel="stylesheet" href="styles.css?v=2.9.34">
   <link rel="stylesheet" href="games/spider-solitaire.css?v=2.9.8">
 </head>
 <body>
@@ -367,7 +367,6 @@
 
   <!-- 5. Family Member Screen (Organized into 4 Clean Tabs) -->
   <div id="family-screen" class="screen" style="justify-content:flex-start;gap:8px;padding:12px 12px 28px 12px;overflow-y:auto;">
-    <img src="brand/logo/myracall-logo-horizontal-on-dark.svg" alt="MyraCall" class="brand-logo-family">
     <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:4px;flex-wrap:wrap;width:92vw;max-width:540px;">
       <img id="family-self-photo" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" style="width:56px;height:56px;border-radius:50%;object-fit:cover;border:3px solid #fff;cursor:pointer;" onclick="openMyProfileEditorModal()" title="Tap to edit your name or profile photo">
       <h1 id="family-greeting" style="font-size:1.4rem;margin:0;">Call Nana</h1>
@@ -703,9 +702,8 @@
   </div>
 
   <!-- Secure Auth Error Screen -->
-  <div id="auth-error-screen" class="screen" style="background:#0f172a;justify-content:center;gap:18px;padding:20px;text-align:center;">
-    <img src="brand/logo/myracall-logo-horizontal-on-dark.svg" alt="MyraCall" class="brand-logo-auth">
-    <h1 style="font-size:2.1rem;margin:0;">🔒 Private Family Portal</h1>
+  <div id="auth-error-screen" class="screen" style="background:#450a0a;justify-content:center;gap:18px;">
+    <h1 style="font-size:2.4rem;margin:0;">🔒 Private Family Portal</h1>
     <p style="margin:0;max-width:560px;">Please open this page using your personal link from the Family Telegram Bot, or paste that link (or the family access key) below:</p>
     <div style="display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:8px;">
       <input id="manual-key-input" type="password" placeholder="Paste your link or family key..." style="font-size:1.4rem;padding:12px 18px;border-radius:14px;border:3px solid #fef08a;background:#0f172a;color:#fff;text-align:center;user-select:text;-webkit-user-select:text;" />
@@ -713,14 +711,14 @@
     </div>
   </div>
 
-  <script type="module" src="nana-core.js?v=2.9.33"></script>
-  <script type="module" src="nana-settings.js?v=2.9.33"></script>
-  <script type="module" src="nana-chat.js?v=2.9.33"></script>
-  <script type="module" src="nana-video.js?v=2.9.33"></script>
-  <script type="module" src="nana-popups.js?v=2.9.33"></script>
-  <script type="module" src="nana-telemetry.js?v=2.9.33"></script>
-  <script type="module" src="nana-members.js?v=2.9.33"></script>
-  <script type="module" src="app.js?v=2.9.33"></script>
-  <script type="module" src="nana-pwa.js?v=2.9.33"></script>
+  <script type="module" src="nana-core.js?v=2.9.34"></script>
+  <script type="module" src="nana-settings.js?v=2.9.34"></script>
+  <script type="module" src="nana-chat.js?v=2.9.34"></script>
+  <script type="module" src="nana-video.js?v=2.9.34"></script>
+  <script type="module" src="nana-popups.js?v=2.9.34"></script>
+  <script type="module" src="nana-telemetry.js?v=2.9.34"></script>
+  <script type="module" src="nana-members.js?v=2.9.34"></script>
+  <script type="module" src="app.js?v=2.9.34"></script>
+  <script type="module" src="nana-pwa.js?v=2.9.34"></script>
 </body>
 </html>

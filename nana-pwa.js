@@ -1,4 +1,4 @@
-import { $, NanaCore } from "./nana-core.js?v=2.9.33";
+import { $, NanaCore } from "./nana-core.js?v=2.9.34";
 
 // --- Installable home-screen app (PWA) for family phones: Android + iPhone/iPad ---
 // Nana's tablet runs inside the APK (AndroidBridge) and is never offered an install or a service worker.
@@ -60,7 +60,6 @@ function ensureIOSInstallModal() {
   m.style.cssText = 'display:none;position:fixed;inset:0;z-index:10050;background:rgba(2,6,23,0.92);align-items:center;justify-content:center;padding:18px;';
   m.innerHTML = `
     <div style="background:#0f172a;border:3px solid #38bdf8;border-radius:22px;max-width:440px;width:100%;padding:22px;text-align:center;color:#f8fafc;">
-      <img src="brand/logo/myracall-mark.svg" alt="" style="width:120px;height:auto;margin-bottom:6px;">
       <h2 style="margin:0 0 10px;font-size:1.45rem;">📲 Add MyraCall to your Home Screen</h2>
       <div style="text-align:left;font-size:1.05rem;line-height:1.5;display:flex;flex-direction:column;gap:10px;">
         <div><b>1.</b> Tap the <b>Share</b> button <span style="display:inline-block;border:2px solid #93c5fd;border-radius:6px;padding:0 6px;">⬆︎</span> at the bottom (or top) of Safari.</div>

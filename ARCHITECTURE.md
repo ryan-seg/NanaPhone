@@ -46,7 +46,7 @@ Safeguards: family pick-up is a transaction (must still be `calling_family`); ca
 `family_question` (replies to chat + Telegram) · `leave_video_prompt` · `restart_video_prompt` · `next_video_prompt` · `unread_chat_prompt` · `idle_radio_prompt` · `idle_video_prompt`. Answers handled in `window.submitNanaQuestionAnswer` (nana-popups.js). Pop-ups are held back during calls and shown when the call ends (`window.refreshNanaQuestionPopup`).
 
 ## Home-screen app (PWA) & branding
-- `manifest.webmanifest` (start_url `./?source=pwa`) + `sw.js` (offline page only, never caches app code) + `offline.html`. Logos and icons live in `brand/` (see `brand/README.md`).
+- `manifest.webmanifest` (start_url `./?source=pwa`) + `sw.js` (offline page only, never caches app code) + `offline.html`. Logos and icons live in `brand/` (see `brand/README.md`); they're used only as app/home-screen icons and the favicon, never shown inside the app.
 - The installed app opens without `role`/`id`; `nana-core.js` restores them from `localStorage.nana_saved_profile` (saved on every authorised visit with an explicit `role`).
 - iPhone/iPad get no manifest on purpose: the home-screen app keeps the address it was added from, and the Install button first puts the person's `role`/`id`/`key` back into it (iOS apps don't share Safari's storage). The lock screen also accepts a pasted personal link.
 - Nana's tablet (APK / `role=nana`) never registers the service worker or shows the Install button.
