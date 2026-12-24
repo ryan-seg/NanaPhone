@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.30";
+} from "./nana-core.js?v=2.9.31";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -1058,6 +1058,49 @@ function getNanaCurrentScreenState() {
   return 'home';
 }
 
+let lastKnownTouchAtMs = 0;
+
+function formatIdleGapShort(gapMs) {
+  const totalMin = Math.max(1, Math.round(gapMs / 60000));
+  const hrs = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if (hrs <= 0) return `${mins}m`;
+  if (mins === 0) return `${hrs}h`;
+  return `${hrs}h ${mins}m`;
+}
+
+function maybeSendReturnAfterIdleTelegramAlert(prevTouchTs, now) {
+  if (role !== 'nana' || !prevPresenceReady || NanaCore.isTelemetryPaused?.()) return;
+  if (settings.tgAlertReturnAfterIdleEnabled !== true) return;
+  if (!prevTouchTs || prevTouchTs <= 0) return;
+
+  const idleHours = Math.max(1, Number(settings.tgAlertReturnAfterIdleHours ?? 4) || 4);
+  const minGapMs = idleHours * 3600000;
+  const gapMs = now - prevTouchTs;
+  if (gapMs < minGapMs) return;
+
+  const excludeUntilHour = Number(settings.tgAlertReturnExcludeMorningUntilHour ?? 11);
+  if (excludeUntilHour > 0) {
+    const localHour = new Date(now).getHours();
+    if (localHour < excludeUntilHour) return;
+  }
+
+  const msgText = `👋 Nana is using her tablet again after ${formatIdleGapShort(gapMs)} away.`;
+  const cooldownMs = Math.min(minGapMs, 3600000);
+  let shouldPost = false;
+  runTransaction(refs.alerts, current => {
+    shouldPost = false;
+    const cur = (current && typeof current === 'object') ? { ...current } : {};
+    if (now - (Number(cur.lastReturnFromIdleAlertAt) || 0) < cooldownMs) return;
+    shouldPost = true;
+    return { ...cur, lastReturnFromIdleAlertAt: now };
+  }).then(txRes => {
+    if (txRes.committed && shouldPost) {
+      return postSystemFamilyChatAlert(msgText);
+    }
+  }).catch(() => {});
+}
+
 export function recordTouchActivity(customActivity = null) {
   state.lastActivityOrCallMs = Date.now();
   if (role !== 'nana' || NanaCore.isTelemetryPaused?.()) return;
@@ -1068,7 +1111,10 @@ export function recordTouchActivity(customActivity = null) {
   pendingHourlyTouches[hrKey] = (pendingHourlyTouches[hrKey] || 0) + 1;
   const { batteryLevel, isCharging } = readTabletBatteryStatus();
   if (!prevPresenceReady) return;
+  const prevTouchTs = lastKnownTouchAtMs;
+  lastKnownTouchAtMs = now;
   lastTouchWriteMs = now;
+  maybeSendReturnAfterIdleTelegramAlert(prevTouchTs, now);
   const payload = {
     online: true,
     appState: 'foreground',
@@ -1222,6 +1268,7 @@ if (role === 'nana') {
   const finalizePrevPresenceCapture = (val) => {
     if (prevPresenceReady) return;
     bootPrevPresence = val || {};
+    lastKnownTouchAtMs = Number(bootPrevPresence.lastTouched || bootPrevPresence.lastActive || 0);
     prevPresenceReady = true;
     if (firebaseConnected && !NanaCore.isTelemetryPaused?.()) writeConnectedPresence();
     recordBackgroundHeartbeat(true);
