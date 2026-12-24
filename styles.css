@@ -1,5 +1,5 @@
 :root {
-  --nana-styles-version: "2.9.32";
+  --nana-styles-version: "2.9.33";
   --bg-main: #090d16; --bg-panel: #17212b; --bg-card: #1e293b; --bg-nameplate: #0f172a;
   --text-main: #ffffff; --text-accent: #fef08a; --text-muted: #cbd5e1;
   --border-main: #94a3b8; --border-accent: #facc15;
@@ -1450,3 +1450,6 @@ body.role-family #bulletin-modal .tg-msg-text { font-size: 1.05rem; line-height:
   transition: box-shadow 0.2s ease, filter 0.2s ease;
 }
 
+/* MyraCall brand logos (family portal header + access screen) */
+.brand-logo-family { height: 46px; width: auto; max-width: 80vw; margin-top: 2px; flex-shrink: 0; }
+.brand-logo-auth { width: min(78vw, 420px); height: auto; }

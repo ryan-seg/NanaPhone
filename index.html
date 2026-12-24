@@ -7,10 +7,31 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="nanaphone-page-version" content="2.9.32">
-  <link rel="icon" href="data:,">
+  <meta name="apple-mobile-web-app-title" content="MyraCall">
+  <meta name="application-name" content="MyraCall">
+  <meta name="theme-color" content="#0f5866">
+  <meta name="nanaphone-page-version" content="2.9.33">
+  <link rel="icon" href="brand/favicon/favicon.svg" type="image/svg+xml">
+  <link rel="alternate icon" href="brand/favicon/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="apple-touch-icon" href="brand/pwa/apple-touch-icon.png">
   <script>
-    window.__NANA_PAGE_VERSION = "2.9.32";
+    // Home-screen app: Android/desktop use the manifest. iPhone/iPad deliberately get none, so the
+    // installed app keeps the personal address it was added from (iOS apps don't share Safari's storage).
+    (function () {
+      var ua = navigator.userAgent;
+      var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (!isIOS && !window.AndroidBridge) {
+        var l = document.createElement('link'); l.rel = 'manifest'; l.href = 'manifest.webmanifest';
+        document.head.appendChild(l);
+      }
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault(); window.__myraInstallPrompt = e;
+        window.dispatchEvent(new Event('myra-install-available'));
+      });
+    })();
+  </script>
+  <script>
+    window.__NANA_PAGE_VERSION = "2.9.33";
     (function () {
       function ok() {
         var sv = (getComputedStyle(document.documentElement).getPropertyValue('--nana-styles-version') || '').replace(/["'\s]/g, '');
@@ -33,10 +54,10 @@
       setInterval(function () { if (!ok()) window.location.reload(); }, 60000);
     })();
   </script>
-  <title>NanaPhone Portal</title>
+  <title>MyraCall</title>
   <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
   <script defer crossorigin src="https://unpkg.com/@daily-co/daily-js@0.95.0"></script>
-  <link rel="stylesheet" href="styles.css?v=2.9.32">
+  <link rel="stylesheet" href="styles.css?v=2.9.33">
   <link rel="stylesheet" href="games/spider-solitaire.css?v=2.9.8">
 </head>
 <body>
@@ -346,6 +367,7 @@
 
   <!-- 5. Family Member Screen (Organized into 4 Clean Tabs) -->
   <div id="family-screen" class="screen" style="justify-content:flex-start;gap:8px;padding:12px 12px 28px 12px;overflow-y:auto;">
+    <img src="brand/logo/myracall-logo-horizontal-on-dark.svg" alt="MyraCall" class="brand-logo-family">
     <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:4px;flex-wrap:wrap;width:92vw;max-width:540px;">
       <img id="family-self-photo" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" style="width:56px;height:56px;border-radius:50%;object-fit:cover;border:3px solid #fff;cursor:pointer;" onclick="openMyProfileEditorModal()" title="Tap to edit your name or profile photo">
       <h1 id="family-greeting" style="font-size:1.4rem;margin:0;">Call Nana</h1>
@@ -362,6 +384,7 @@
       <button id="family-manage-members-btn" class="tone-btn" style="flex:1;background:#0f766e;border-color:#5eead4;color:#fff;display:none;" onclick="openFamilyMembersModal()">👥 Family</button>
       <button id="family-controls-btn" class="tone-btn" style="flex:1;background:#1e293b;border-color:#facc15;color:#fef08a;display:none;" onclick="openSettingsModal()">⚙️ Controls</button>
     </div>
+    <button id="family-install-app-btn" type="button" class="tone-btn" style="display:none;width:92vw;max-width:540px;background:#0f5866;border-color:#e8a93a;color:#fff;" onclick="installMyraCallApp()">📲 Install the MyraCall app on this phone</button>
 
     <div id="family-no-features-msg" style="display:none;background:#1e293b;border:2px solid #475569;border-radius:14px;padding:16px;font-size:0.95rem;color:#cbd5e1;width:92vw;max-width:540px;line-height:1.45;">
       🔒 No portal features are currently enabled for your account. Please ask Ryan if you need access.
@@ -680,22 +703,24 @@
   </div>
 
   <!-- Secure Auth Error Screen -->
-  <div id="auth-error-screen" class="screen" style="background:#450a0a;justify-content:center;gap:18px;">
-    <h1 style="font-size:2.4rem;margin:0;">🔒 Private Family Portal</h1>
-    <p style="margin:0;">Please open this page using your personal link from the Family Telegram Bot, or enter the family access key below:</p>
+  <div id="auth-error-screen" class="screen" style="background:#0f172a;justify-content:center;gap:18px;padding:20px;text-align:center;">
+    <img src="brand/logo/myracall-logo-horizontal-on-dark.svg" alt="MyraCall" class="brand-logo-auth">
+    <h1 style="font-size:2.1rem;margin:0;">🔒 Private Family Portal</h1>
+    <p style="margin:0;max-width:560px;">Please open this page using your personal link from the Family Telegram Bot, or paste that link (or the family access key) below:</p>
     <div style="display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:8px;">
-      <input id="manual-key-input" type="password" placeholder="Enter Family Key..." style="font-size:1.4rem;padding:12px 18px;border-radius:14px;border:3px solid #fef08a;background:#0f172a;color:#fff;text-align:center;user-select:text;-webkit-user-select:text;" />
+      <input id="manual-key-input" type="password" placeholder="Paste your link or family key..." style="font-size:1.4rem;padding:12px 18px;border-radius:14px;border:3px solid #fef08a;background:#0f172a;color:#fff;text-align:center;user-select:text;-webkit-user-select:text;" />
       <button class="confirm-btn" style="background:#22c55e;color:#000;font-size:1.4rem;padding:12px 24px;" onclick="submitManualKey()">🔓 Unlock</button>
     </div>
   </div>
 
-  <script type="module" src="nana-core.js?v=2.9.32"></script>
-  <script type="module" src="nana-settings.js?v=2.9.32"></script>
-  <script type="module" src="nana-chat.js?v=2.9.32"></script>
-  <script type="module" src="nana-video.js?v=2.9.32"></script>
-  <script type="module" src="nana-popups.js?v=2.9.32"></script>
-  <script type="module" src="nana-telemetry.js?v=2.9.32"></script>
-  <script type="module" src="nana-members.js?v=2.9.32"></script>
-  <script type="module" src="app.js?v=2.9.32"></script>
+  <script type="module" src="nana-core.js?v=2.9.33"></script>
+  <script type="module" src="nana-settings.js?v=2.9.33"></script>
+  <script type="module" src="nana-chat.js?v=2.9.33"></script>
+  <script type="module" src="nana-video.js?v=2.9.33"></script>
+  <script type="module" src="nana-popups.js?v=2.9.33"></script>
+  <script type="module" src="nana-telemetry.js?v=2.9.33"></script>
+  <script type="module" src="nana-members.js?v=2.9.33"></script>
+  <script type="module" src="app.js?v=2.9.33"></script>
+  <script type="module" src="nana-pwa.js?v=2.9.33"></script>
 </body>
 </html>
