@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.30";
+} from "./nana-core.js?v=2.9.32";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -1058,6 +1058,49 @@ function getNanaCurrentScreenState() {
   return 'home';
 }
 
+let lastKnownTouchAtMs = 0;
+
+function formatIdleGapShort(gapMs) {
+  const totalMin = Math.max(1, Math.round(gapMs / 60000));
+  const hrs = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if (hrs <= 0) return `${mins}m`;
+  if (mins === 0) return `${hrs}h`;
+  return `${hrs}h ${mins}m`;
+}
+
+function maybeSendReturnAfterIdleTelegramAlert(prevTouchTs, now) {
+  if (role !== 'nana' || !prevPresenceReady || NanaCore.isTelemetryPaused?.()) return;
+  if (settings.tgAlertReturnAfterIdleEnabled !== true) return;
+  if (!prevTouchTs || prevTouchTs <= 0) return;
+
+  const idleHours = Math.max(1, Number(settings.tgAlertReturnAfterIdleHours ?? 4) || 4);
+  const minGapMs = idleHours * 3600000;
+  const gapMs = now - prevTouchTs;
+  if (gapMs < minGapMs) return;
+
+  const excludeUntilHour = Number(settings.tgAlertReturnExcludeMorningUntilHour ?? 11);
+  if (excludeUntilHour > 0) {
+    const localHour = new Date(now).getHours();
+    if (localHour < excludeUntilHour) return;
+  }
+
+  const msgText = `👋 Nana is using her tablet again after ${formatIdleGapShort(gapMs)} away.`;
+  const cooldownMs = Math.min(minGapMs, 3600000);
+  let shouldPost = false;
+  runTransaction(refs.alerts, current => {
+    shouldPost = false;
+    const cur = (current && typeof current === 'object') ? { ...current } : {};
+    if (now - (Number(cur.lastReturnFromIdleAlertAt) || 0) < cooldownMs) return;
+    shouldPost = true;
+    return { ...cur, lastReturnFromIdleAlertAt: now };
+  }).then(txRes => {
+    if (txRes.committed && shouldPost) {
+      return postSystemFamilyChatAlert(msgText);
+    }
+  }).catch(() => {});
+}
+
 export function recordTouchActivity(customActivity = null) {
   state.lastActivityOrCallMs = Date.now();
   if (role !== 'nana' || NanaCore.isTelemetryPaused?.()) return;
@@ -1068,7 +1111,10 @@ export function recordTouchActivity(customActivity = null) {
   pendingHourlyTouches[hrKey] = (pendingHourlyTouches[hrKey] || 0) + 1;
   const { batteryLevel, isCharging } = readTabletBatteryStatus();
   if (!prevPresenceReady) return;
+  const prevTouchTs = lastKnownTouchAtMs;
+  lastKnownTouchAtMs = now;
   lastTouchWriteMs = now;
+  maybeSendReturnAfterIdleTelegramAlert(prevTouchTs, now);
   const payload = {
     online: true,
     appState: 'foreground',
@@ -1222,6 +1268,7 @@ if (role === 'nana') {
   const finalizePrevPresenceCapture = (val) => {
     if (prevPresenceReady) return;
     bootPrevPresence = val || {};
+    lastKnownTouchAtMs = Number(bootPrevPresence.lastTouched || bootPrevPresence.lastActive || 0);
     prevPresenceReady = true;
     if (firebaseConnected && !NanaCore.isTelemetryPaused?.()) writeConnectedPresence();
     recordBackgroundHeartbeat(true);
@@ -1954,6 +2001,7 @@ const UX_LOG_LIMIT = 150;
 let lastUxWriteMs = 0;
 let lastUxDedupKey = '';
 let lastUxDedupMs = 0;
+let lastGuardRejectMs = 0;
 
 function stripUndefinedShallow(obj) {
   const out = {};
@@ -1968,6 +2016,7 @@ export function logUxFriction(kind, detail, extra = {}) {
   if (NanaCore.isTelemetryPaused?.()) return;
   const now = Date.now();
   const cleanKind = String(kind || 'info').slice(0, 32);
+  if (cleanKind === 'guard_reject') lastGuardRejectMs = now;
   const cleanDetail = String(detail || '').trim().slice(0, 110);
   const dedupKey = `${cleanKind}|${cleanDetail}`;
   if (dedupKey === lastUxDedupKey && (now - lastUxDedupMs < 1200)) return;
@@ -2103,8 +2152,12 @@ if (role === 'nana') {
       const lbl = interactive
         ? (interactive.innerText || interactive.id || 'button').replace(/\s+/g, ' ').trim().slice(0, 28)
         : (near?.label || 'empty area');
-      logUxFriction('rage_tap', `${cluster.length} rapid taps on/near "${lbl}"`, {
+      const isIntentionalRepeatKey = /^(⌫\s*(delete|word)|space\s*bar)$/i.test(lbl);
+      if (isIntentionalRepeatKey) return;
+      const afterGuardReject = (now - lastGuardRejectMs) <= 5000;
+      logUxFriction('rage_tap', `${cluster.length} rapid taps on/near "${lbl}"${afterGuardReject ? ' [after guard]' : ''}`, {
         count: cluster.length,
+        afterGuardReject,
         xPct,
         yPct,
         touchMs,
@@ -2241,10 +2294,18 @@ function buildUxFrictionReviewReport(entries) {
   const countsByKind = {};
   const hotspotMap = new Map();
 
+  const normalizeHotspotDetail = (kind, detail) => {
+    const raw = String(detail || '');
+    if (kind === 'rage_tap') {
+      return raw.replace(/^\d+\s+rapid taps on\/near\s+/i, 'rapid taps on/near ').replace(/\s*\[after guard\]\s*/i, '');
+    }
+    return raw;
+  };
+
   entries.forEach(([, v]) => {
     const k = v.kind || 'other';
     countsByKind[k] = (countsByKind[k] || 0) + 1;
-    const hKey = `[${k}] (${v.screen || 'Unknown'}) ${v.detail || ''}`;
+    const hKey = `[${k}] (${v.screen || 'Unknown'}) ${normalizeHotspotDetail(k, v.detail)}`;
     hotspotMap.set(hKey, (hotspotMap.get(hKey) || 0) + 1);
   });
 
@@ -2256,7 +2317,7 @@ function buildUxFrictionReviewReport(entries) {
     `=== NanaPhone UX Friction Review Report ===`,
     `Generated: ${nowStr} | Portal Version: v${CONFIG.appVersion}`,
     `Tablet Status: ${p.online ? 'Online' : 'Offline'} | Screen: ${p.currentScreen || 'Unknown'} | Battery: ${p.batteryLevel != null ? `${p.batteryLevel}% (${p.isCharging ? 'Charging' : 'Unplugged'})` : 'Unknown'} | LowPower: ${p.lowPowerMode ? 'ON' : 'OFF'}`,
-    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 350}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 5}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
+    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 6}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
     ``
   ];
 
@@ -2674,7 +2735,7 @@ function build48hDiagnosticReport() {
     `=== NanaPhone 48-Hour Tablet Diagnostic & Usage Report ===`,
     `Generated: ${nowStr} | Portal Version: v${CONFIG.appVersion}`,
     `Tablet Status: ${p.online ? 'Online' : 'Offline'} | Screen: ${p.currentScreen || 'Unknown'} | Battery: ${p.batteryLevel != null ? `${p.batteryLevel}% (${p.isCharging ? 'Charging' : 'Unplugged'})` : 'Unknown'} | LowPower: ${p.lowPowerMode ? 'ON' : 'OFF'}`,
-    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 350}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 5}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
+    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 6}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
     ``,
     `--- 48h Usage Summary ---`,
     `  Calls: ${callOut} outgoing, ${callAns} answered, ${callMiss} missed${callEnds.length ? ` (avg ${avgCallSec}s)` : ''}`,
@@ -2707,7 +2768,12 @@ function build48hDiagnosticReport() {
   // Top UX friction hotspots in last 48h
   const hotspotMap = new Map();
   uxEntries.forEach(([, v]) => {
-    const hKey = `[${v.kind || 'other'}] (${v.screen || 'Unknown'}) ${v.detail || ''}`;
+    const k = v.kind || 'other';
+    const rawDet = String(v.detail || '');
+    const normDet = k === 'rage_tap'
+      ? rawDet.replace(/^\d+\s+rapid taps on\/near\s+/i, 'rapid taps on/near ').replace(/\s*\[after guard\]\s*/i, '')
+      : rawDet;
+    const hKey = `[${k}] (${v.screen || 'Unknown'}) ${normDet}`;
     hotspotMap.set(hKey, (hotspotMap.get(hKey) || 0) + 1);
   });
   const topHotspots = Array.from(hotspotMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 8);

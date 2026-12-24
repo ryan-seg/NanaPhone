@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.30";
+} from "./nana-core.js?v=2.9.32";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -225,7 +225,7 @@ function shouldAllowDoubleLetter(lastWord, c, timeSinceLastTapMs) {
   if (c === 'x') return true; // Always allow "xxxx" kisses
   if (NEVER_DOUBLE_LETTERS.has(c)) return false; // Never allow vv, uu, yy, ww, hh, ii, aa, kk
   if (lastWord.length <= 1) return false; // NO English word starts with a double letter (blocks LL, mm, gg, ss, bb at word start)
-  const doubleGuardMs = Math.max(400, Number(settings.keyGuardMs ?? 350));
+  const doubleGuardMs = Math.max(180, Number(settings.keyGuardMs ?? 160));
   if (timeSinceLastTapMs < doubleGuardMs) {
     NanaCore.logUxFriction?.('guard_reject', 'double_letter_timing', { key: c, gapMs: Math.round(timeSinceLastTapMs), minGapMs: doubleGuardMs });
     return false;
@@ -777,7 +777,16 @@ function syncChatInputDisplay() {
   document.querySelectorAll('#bulletin-modal .tg-send-btn').forEach(btn => {
     btn.disabled = !val.trim().length;
   });
-  renderWordSuggestionsBar();
+  scheduleWordSuggestionsRender();
+}
+
+let wordSuggestRaf = null;
+function scheduleWordSuggestionsRender() {
+  if (wordSuggestRaf) return;
+  wordSuggestRaf = requestAnimationFrame(() => {
+    wordSuggestRaf = null;
+    renderWordSuggestionsBar();
+  });
 }
 
 export function renderSeniorKeyboardLayout() {
@@ -793,7 +802,7 @@ export function renderSeniorKeyboardLayout() {
   const buildRow = (letters, cols, extra = '') => {
     const r = document.createElement('div');
     r.className = 'kb-row-grid';
-    r.style.cssText = `display:grid;grid-template-columns:repeat(${cols},1fr);gap:10px;${extra}`;
+    r.style.cssText = `display:grid;grid-template-columns:repeat(${cols},1fr);gap:0;${extra}`;
     letters.forEach(l => {
       const b = document.createElement('button');
       b.className = 'kb-letter-btn';
@@ -922,11 +931,25 @@ window.openSeniorKeyboard = () => {
   window.openActualSeniorKeyboard();
 };
 
+let chatKbClosedAtMs = 0;
+let chatBleedGuardTimer = null;
+function applyChatBleedThroughGuard(ms = 750) {
+  if (role !== 'nana') return;
+  chatKbClosedAtMs = Date.now();
+  const targets = [$('chat-photos-bar'), document.querySelector('#bulletin-modal .nana-nav-pills')].filter(Boolean);
+  targets.forEach(el => el.classList.add('chat-bleed-guard'));
+  clearTimeout(chatBleedGuardTimer);
+  chatBleedGuardTimer = setTimeout(() => {
+    targets.forEach(el => el.classList.remove('chat-bleed-guard'));
+  }, ms);
+}
+
 window.closeSeniorKeyboard = (restoreScroll = true) => {
   clearTimeout(keyboardHideTimer);
   window.closeReplyChooser?.();
   const modal = $('bulletin-modal');
   const wasFullscreen = modal?.classList.contains('kb-fullscreen');
+  if (wasFullscreen) applyChatBleedThroughGuard(750);
   if ($('senior-onscreen-keyboard')) $('senior-onscreen-keyboard').style.display = 'none';
   modal?.classList.remove('kb-fullscreen');
   syncChatInputDisplay();
@@ -1099,21 +1122,23 @@ window.typeSeniorKey = (char, ev) => {
 
   const now = Date.now();
   const isEmoji = ['💋','❤️','☘️','👍','😘'].includes(char);
-  const cfgGuard = Math.max(0, Number(settings.keyGuardMs ?? 350));
+  const cfgGuard = Math.max(0, Number(settings.keyGuardMs ?? 160));
   const sameKey = (char === lastKeyChar);
   const timeSinceLastTap = now - lastKeyTapMs;
 
-  // 1. Emoji Knuckle Guard: Ignore accidental emoji brushes within 300ms of typing a letter
-  if (isEmoji && (now - lastLetterTapMs < 300)) {
-    NanaCore.logUxFriction?.('guard_reject', 'emoji_knuckle_guard', { key: char, gapMs: now - lastLetterTapMs, minGapMs: 300 });
+  // 1. Emoji Knuckle Guard: Ignore accidental emoji brushes within 260ms of typing a letter
+  if (isEmoji && (now - lastLetterTapMs < 260)) {
+    NanaCore.logUxFriction?.('guard_reject', 'emoji_knuckle_guard', { key: char, gapMs: now - lastLetterTapMs, minGapMs: 260 });
     return;
   }
 
-  // 2. Cooldown respects configured keyGuardMs without slowing normal multi-key typing
-  const sameKeyGap = cfgGuard > 0 ? Math.max(250, cfgGuard) : 90;
+  // 2. Separate same-key bounce protection from different-key presses (default 160ms same / 60ms diff)
+  const sameKeyGap = cfgGuard > 0 ? Math.max(120, cfgGuard) : 70;
   const minGap = char === 'BACKSPACE'
-    ? (sameKey ? 180 : 80)
-    : (sameKey ? sameKeyGap : 130);
+    ? (sameKey ? 110 : 50)
+    : char === ' '
+      ? (sameKey ? 140 : 60)
+      : (sameKey ? sameKeyGap : 60);
   if (timeSinceLastTap < minGap) {
     NanaCore.logUxFriction?.('guard_reject', 'key_cooldown', { key: char, gapMs: timeSinceLastTap, minGapMs: minGap });
     return;
@@ -1128,6 +1153,12 @@ window.typeSeniorKey = (char, ev) => {
     cur = autoCorrectLastWordInString(cur, true) + ' ';
     lastKeyTapMs = now;
     lastKeyChar = char;
+    if (ev?.currentTarget) {
+      const b = ev.currentTarget;
+      b.classList.add('kb-flash');
+      setTimeout(() => b.classList.remove('kb-flash'), 120);
+    }
+    try { navigator.vibrate?.(12); } catch (_) {}
     input.value = cur;
     resetKeyboardAutoHideTimer();
     window.wakeScreenAndResetDimTimer?.();
@@ -1172,8 +1203,9 @@ window.typeSeniorKey = (char, ev) => {
   if (ev?.currentTarget) {
     const b = ev.currentTarget;
     b.classList.add('kb-flash');
-    setTimeout(() => b.classList.remove('kb-flash'), 160);
+    setTimeout(() => b.classList.remove('kb-flash'), 120);
   }
+  try { navigator.vibrate?.(12); } catch (_) {}
   resetKeyboardAutoHideTimer();
   window.wakeScreenAndResetDimTimer?.();
 
@@ -1224,8 +1256,8 @@ window.submitTypedNanaMessage = async () => {
   }
   const input = $('nana-chat-input');
   if (!input || !input.value.trim()) return;
-  if (Date.now() - lastKeyTapMs < 180) {
-    NanaCore.logUxFriction?.('guard_reject', 'send_after_key_guard', { gapMs: Date.now() - lastKeyTapMs, minGapMs: 180 });
+  if (Date.now() - lastKeyTapMs < 80) {
+    NanaCore.logUxFriction?.('guard_reject', 'send_after_key_guard', { gapMs: Date.now() - lastKeyTapMs, minGapMs: 80 });
     return;
   }
   if (Date.now() - lastChatSendMs < 4000) {
@@ -2206,12 +2238,12 @@ function setVoiceDoneButtonState(readyToSend) {
     doneBtn.style.background = '#16a34a';
     doneBtn.style.borderColor = '#ffffff';
     doneBtn.style.color = '#ffffff';
-    doneBtn.textContent = '✅ FINISHED — SEND MESSAGE';
+    doneBtn.textContent = '✅ Done — Send';
   } else {
     doneBtn.style.background = '#1e3a5f';
     doneBtn.style.borderColor = '#7dd3fc';
     doneBtn.style.color = '#e0f2fe';
-    doneBtn.textContent = '🗣️ Speak first, then tap here when finished';
+    doneBtn.textContent = '🎙️ Speak to send';
   }
 }
 
@@ -2349,6 +2381,14 @@ window.startNanaVoiceRecording = async () => {
     return;
   }
   activeRecStream = acquiredStream;
+  try {
+    const aTrack = activeRecStream.getAudioTracks?.()[0];
+    if (aTrack && typeof aTrack.getSettings === 'function') {
+      const ts = aTrack.getSettings();
+      console.debug('[NanaVoice] mic track settings:', ts);
+      NanaCore.logDiagEvent?.('media', 'mic_settings', `ns=${ts.noiseSuppression} ec=${ts.echoCancellation} agc=${ts.autoGainControl} sr=${ts.sampleRate || '?'}`);
+    }
+  } catch (_) {}
 
   // Prefer native OGG/Opus, then WebM/Opus (remuxed cleanly into seekable OGG/Opus before upload),
   // leaving fragmented Chrome audio/mp4 as last fallback only (e.g. Safari/iOS).
@@ -2416,7 +2456,7 @@ window.startNanaVoiceRecording = async () => {
   if (cancelBtn) cancelBtn.disabled = true;
 
   playVoiceChime();
-  await new Promise(r => setTimeout(r, 360));
+  await new Promise(r => setTimeout(r, 450));
   if (recCancelled || !activeRecStream || activeRecorder !== recorder) {
     if (activeRecorder === recorder) activeRecorder = null;
     ov.style.display = 'none';
@@ -2594,15 +2634,15 @@ window.startNanaVoiceRecording = async () => {
   }
 
   const autoStatusEl = $('nana-rec-auto-status');
-  const autoSilenceSec = Math.max(0, Number(settings.voiceAutoSendSilenceSec ?? 5) || 0);
+  const defaultSilenceSec = NanaCore.VOICE_DEFAULT_SILENCE_SEC ?? 6;
+  const autoSilenceSec = Math.max(0, Number(settings.voiceAutoSendSilenceSec ?? defaultSilenceSec) || 0);
   const autoSilenceMs = autoSilenceSec * 1000;
   recLastSpeechAtMs = Date.now();
+  let silencePhaseActive = false;
 
   if (autoStatusEl) {
     delete autoStatusEl.dataset.phase;
-    autoStatusEl.innerText = autoSilenceMs > 0
-      ? 'No need to hold any button — just speak clearly. It sends when you pause.'
-      : 'No need to hold any button — tap Finished when you stop talking.';
+    autoStatusEl.innerText = '';
     autoStatusEl.style.color = '#bae6fd';
   }
 
@@ -2699,6 +2739,10 @@ window.startNanaVoiceRecording = async () => {
           if (rms > recPeakVoiceRms) recPeakVoiceRms = rms;
           speechStreak++;
           if (hasSpoken || speechStreak >= 2) {
+            if (silencePhaseActive) {
+              console.debug('[NanaVoice] silence reset (speech resumed)', { elapsedMs, rms: Number(rms.toFixed(3)) });
+              silencePhaseActive = false;
+            }
             hasSpoken = true;
             recLastSpeechAtMs = now;
             recLastHeardUiMs = now;
@@ -2716,6 +2760,7 @@ window.startNanaVoiceRecording = async () => {
         const micBarEl = $('nana-rec-mic-bar');
         const micLblEl = $('nana-rec-mic-label');
         const hlEl = $('nana-rec-headline');
+        const cdLiveEl = $('nana-rec-countdown');
         const activelyHearing = (now - recLastHeardUiMs) < 1800 && hasSpoken;
         if (micBarEl) {
           const pct = Math.max(8, Math.min(100, Math.round(rms * 700)));
@@ -2724,16 +2769,17 @@ window.startNanaVoiceRecording = async () => {
         }
         if (micLblEl) {
           if (activelyHearing) {
-            micLblEl.textContent = '✅ Yes! We can hear you loud & clear!';
+            micLblEl.textContent = 'Listening…';
             micLblEl.style.color = '#4ade80';
           } else if (hasSpoken) {
-            micLblEl.textContent = '🎤 Heard you! Keep talking or pause to send';
+            micLblEl.textContent = 'Listening…';
             micLblEl.style.color = '#bbf7d0';
           } else {
-            micLblEl.textContent = '💬 Waiting for your voice — just start speaking...';
+            micLblEl.textContent = 'Listening…';
             micLblEl.style.color = '#7dd3fc';
           }
         }
+        if (cdLiveEl) cdLiveEl.textContent = '';
 
         if (!hasSpoken && noSpeechCancelMs > 0 && elapsedMs >= noSpeechCancelMs) {
           NanaCore.logUxFriction?.('voice_friction', `No voice heard after ${noSpeechCancelSec}s (auto-cancelled)`, {
@@ -2754,31 +2800,35 @@ window.startNanaVoiceRecording = async () => {
           const calmNoticeThresholdMs = Math.max(2400, Math.round(autoSilenceMs * 0.55));
           const secsLeft = Math.max(1, Math.ceil((autoSilenceMs - silentForMs) / 1000));
           if (silentForMs >= calmNoticeThresholdMs) {
+            if (!silencePhaseActive) {
+              silencePhaseActive = true;
+              console.debug('[NanaVoice] silence countdown started', { silentForMs, autoSilenceSec });
+            }
             if (hlEl) {
-              hlEl.textContent = '⏳ SENDING YOUR MESSAGE...';
+              hlEl.textContent = `Sending in ${secsLeft}s…`;
               hlEl.style.color = '#fef08a';
             }
             if (autoStatusEl) {
               autoStatusEl.dataset.phase = 'sending';
-              autoStatusEl.innerText = `⏳ Sending automatically in ${secsLeft}s... (keep talking to say more)`;
-              autoStatusEl.style.color = '#fef08a';
+              autoStatusEl.innerText = '';
             }
           } else {
             if (hlEl) {
-              hlEl.textContent = '✅ I CAN HEAR YOU!';
+              hlEl.textContent = 'Listening…';
               hlEl.style.color = '#4ade80';
             }
             if (autoStatusEl && autoStatusEl.dataset.phase !== 'listening') {
               autoStatusEl.dataset.phase = 'listening';
-              autoStatusEl.innerText = 'Keep talking — it will send automatically when you finish.';
-              autoStatusEl.style.color = '#bbf7d0';
+              autoStatusEl.innerText = '';
             }
           }
           if (silentForMs >= autoSilenceMs && recorder?.state === 'recording') {
+            console.debug('[NanaVoice] silence auto-send triggered', { silentForMs, autoSilenceSec, totalSpeechMs: Math.round(recTotalSpeechMs) });
+            NanaCore.logDiagEvent?.('media', 'voice_silence_send', `auto-send after ${autoSilenceSec}s silence`, { dur: Math.round(recTotalSpeechMs / 1000) });
             try { recorder.stop(); } catch (_) { cancelNanaVoiceRecording(true); }
           }
         } else if (hasSpoken && hlEl) {
-          hlEl.textContent = '✅ I CAN HEAR YOU!';
+          hlEl.textContent = 'Listening…';
           hlEl.style.color = '#4ade80';
         }
       }, 100);
@@ -2786,7 +2836,7 @@ window.startNanaVoiceRecording = async () => {
       console.warn('Voice silence detector unavailable:', vadErr);
       recVadAvailable = false;
       setVoiceDoneButtonState(true);
-      if (autoStatusEl) autoStatusEl.innerText = 'Tap ✅ FINISHED — SEND MESSAGE when you stop talking';
+      if (autoStatusEl) autoStatusEl.innerText = 'Tap ✅ Done — Send';
     }
   }
 
@@ -4498,6 +4548,7 @@ function ensureChatPhotoBrowserOverlay() {
 }
 
 window.openChatPhotoBrowser = () => {
+  if (role === 'nana' && chatKbClosedAtMs > 0 && (Date.now() - chatKbClosedAtMs) < 750) return;
   refreshBulletinPhotoHistoryIfNeeded(false);
   photoBrowserPhotos = getAllBulletinChatMedia().slice(0, 50);
   photoBrowserIdx = 0;

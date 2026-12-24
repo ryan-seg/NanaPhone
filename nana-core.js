@@ -1,7 +1,7 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.30";
+export const APP_VERSION = "2.9.32";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast };
@@ -292,10 +292,11 @@ export const settings = {
   batteryVoiceMutedUntil: 0, batteryVoiceIntervalMin: 0, batteryVoiceVolume: 85, batteryVoiceThresholdPct: 30,
   batteryChatAlertsEnabled: true,
   tgAlertUnplugged: false, tgAlertPluggedIn: false, tgAlertBattery50: true,
+  tgAlertReturnAfterIdleEnabled: false, tgAlertReturnAfterIdleHours: 4, tgAlertReturnExcludeMorningUntilHour: 11,
   lowPowerModeSetting: 'auto', lowPowerBlockVideo: true, lowPowerMaxBrightness: 50, lowPowerDimDelaySec: 45,
   showBulletinBar: true, showReadAloud: false, colorTheme: 'classic-dark',
-  voiceMessagingEnabled: true, voiceMessageMaxSec: 30, voiceAutoExtendEnabled: true, voiceHardCapSec: 120, voiceAutoSendSilenceSec: 5, voiceNoSpeechCancelSec: 15, voiceNoiseSuppression: true, voiceTvGuardMode: 'normal', nanaMessageEntryMode: 'choice',
-  keyboardLayout: 'qwerty', keyboardTimeoutSec: 60, keyGuardMs: 350, bulletinClearedAt: 0,
+  voiceMessagingEnabled: true, voiceMessageMaxSec: 30, voiceAutoExtendEnabled: true, voiceHardCapSec: 120, voiceAutoSendSilenceSec: 6, voiceNoSpeechCancelSec: 15, voiceNoiseSuppression: true, voiceTvGuardMode: 'normal', nanaMessageEntryMode: 'choice',
+  keyboardLayout: 'qwerty', keyboardTimeoutSec: 60, keyGuardMs: 160, bulletinClearedAt: 0,
   callingEnabled: TEST_MODE,
   showTodaysCallsBanner: true, periodicPopupsEnabled: true, unreadChatPopupMin: 30,
   radioPromptHours: [10, 15], videoPromptHours: [14, 19], speakQuestions: true,
@@ -563,8 +564,11 @@ export function hasPortalFeature(featureKey, member = activeFamilyMember) {
   return access[featureKey] !== false;
 }
 
+export const VOICE_DEFAULT_SILENCE_SEC = 6;
+
 export const NanaCore = {
   APP_VERSION, CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
+  VOICE_DEFAULT_SILENCE_SEC,
   GOOGLE_SCRIPT_URL: CONFIG.googleScriptUrl,
   role, callerId, autoAnswerFromTelegram, isRealAndroidTablet,
   activeFamilyMember, isAdminFamilyMember, isAdminFamily: isAdminFamilyMember,

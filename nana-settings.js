@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.30";
+} from "./nana-core.js?v=2.9.32";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -302,7 +302,12 @@ const fmtDelay = (sec) => {
             <button type="button" class="opt-btn" data-skey="tgAlertUnplugged" data-sval="true" onclick="toggleSetting('tgAlertUnplugged')">⚠️ Unplugged</button>
             <button type="button" class="opt-btn" data-skey="tgAlertPluggedIn" data-sval="true" onclick="toggleSetting('tgAlertPluggedIn')">🔌 Plugged Back In</button>
             <button type="button" class="opt-btn" data-skey="tgAlertBattery50" data-sval="true" onclick="toggleSetting('tgAlertBattery50')">🔋 Battery at 50%</button>
+            <button type="button" class="opt-btn" data-skey="tgAlertReturnAfterIdleEnabled" data-sval="true" onclick="toggleSetting('tgAlertReturnAfterIdleEnabled')">👋 Back After Idle</button>
           </div>
+          <div class="settings-sub" style="margin-bottom:4px;">👋 "Back After Idle" — alert family only after not using tablet for:</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('tgAlertReturnAfterIdleHours', [[2,'2h'],[3,'3h'],[4,'4h'],[6,'6h'],[8,'8h']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">🌅 Exclude morning use before:</div>
+          <div class="opt-row" style="margin-bottom:8px;">${optBtns('tgAlertReturnExcludeMorningUntilHour', [[0,'No Exclusion'],[9,'9am'],[10,'10am'],[11,'11am'],[12,'12pm']])}</div>
           <div class="opt-row" style="margin-bottom:8px;">
             <button class="opt-btn" onclick="muteBatteryVoiceForHours(0)">🔊 Unmute Battery Voice</button>
           </div>
@@ -334,7 +339,7 @@ const fmtDelay = (sec) => {
           <div class="settings-sub" style="margin-bottom:4px;">🛑 Hard Safety Limit (maximum recording length when Auto-Extend is ON):</div>
           <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceHardCapSec', [[60,'1m'],[90,'1m 30s'],[120,'2m'],[180,'3m']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">🤫 Auto-Send Once Nana Stops Talking (silence timeout):</div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceAutoSendSilenceSec', [[0,'Off (Tap Done)'],[3,'3s'],[5,'5s'],[8,'8s']])}</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceAutoSendSilenceSec', [[0,'Off (Tap Done)'],[3,'3s'],[5,'5s'],[6,'6s'],[8,'8s']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">🔇 Auto-Cancel If No Voice Heard (prevents silent messages):</div>
           <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceNoSpeechCancelSec', [[0,'Off'],[10,'10s'],[15,'15s'],[20,'20s']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">🛡️ Mic Noise Suppression &amp; Echo Cancel (turn Off if Nana's voice sounds clipped):</div>
@@ -348,7 +353,7 @@ const fmtDelay = (sec) => {
           <div class="settings-sub" style="margin-bottom:4px;">Hide Keyboard After Inactivity:</div>
           <div class="opt-row">${optBtns('keyboardTimeoutSec', [[30,'30s'],[60,'1m'],[120,'2m'],[180,'3m']])}</div>
           <div class="settings-sub" style="margin:8px 0 4px 0;">🖐️ Same-Key Repeat Guard (ignores accidental double-taps on the same letter):</div>
-          <div class="opt-row">${optBtns('keyGuardMs', [[0,'Off'],[350,'Normal'],[600,'Strong'],[900,'Max']])}</div>
+          <div class="opt-row">${optBtns('keyGuardMs', [[0,'Off'],[160,'Light (160ms)'],[350,'Normal'],[600,'Strong'],[900,'Max']])}</div>
         </div>
       </div>
     </details>
