@@ -1,5 +1,5 @@
 :root {
-  --nana-styles-version: "2.9.31";
+  --nana-styles-version: "2.9.34";
   --bg-main: #090d16; --bg-panel: #17212b; --bg-card: #1e293b; --bg-nameplate: #0f172a;
   --text-main: #ffffff; --text-accent: #fef08a; --text-muted: #cbd5e1;
   --border-main: #94a3b8; --border-accent: #facc15;
@@ -1449,4 +1449,3 @@ body.role-family #bulletin-modal .tg-msg-text { font-size: 1.05rem; line-height:
   filter: brightness(1.14);
   transition: box-shadow 0.2s ease, filter 0.2s ease;
 }
-

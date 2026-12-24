@@ -13,6 +13,7 @@ One `index.html`, loaded as ES modules. Same code runs as **Nana's tablet** (`?r
 | `nana-popups.js` | Yes/No pop-ups on Nana's screen, scheduled prompts | prompts |
 | `nana-telemetry.js` | Presence/battery heartbeat, family status card, today's calls banner | "is Nana ok?" card |
 | `app.js` | Calls (Daily room, ringing, Telegram rings), radio, contact grid, missed calls, remote reload | calls, radio |
+| `nana-pwa.js` | Installable home-screen app for family phones: service worker registration, "📲 Install" button (Android prompt / iPhone steps) | PWA, install |
 
 Rule: modules never import each other except via `nana-core.js`. They talk through `NanaCore.hooks.*` (functions a module registers) and `window.*` functions (called by `onclick` in index.html).
 
@@ -44,11 +45,17 @@ Safeguards: family pick-up is a transaction (must still be `calling_family`); ca
 ## Pop-up types (`quickQuestion.type`) and who handles the answer
 `family_question` (replies to chat + Telegram) · `leave_video_prompt` · `restart_video_prompt` · `next_video_prompt` · `unread_chat_prompt` · `idle_radio_prompt` · `idle_video_prompt`. Answers handled in `window.submitNanaQuestionAnswer` (nana-popups.js). Pop-ups are held back during calls and shown when the call ends (`window.refreshNanaQuestionPopup`).
 
+## Home-screen app (PWA) & branding
+- `manifest.webmanifest` (start_url `./?source=pwa`) + `sw.js` (offline page only, never caches app code) + `offline.html`. Logos and icons live in `brand/` (see `brand/README.md`); they're used only as app/home-screen icons and the favicon, never shown inside the app.
+- The installed app opens without `role`/`id`; `nana-core.js` restores them from `localStorage.nana_saved_profile` (saved on every authorised visit with an explicit `role`).
+- iPhone/iPad get no manifest on purpose: the home-screen app keeps the address it was added from, and the Install button first puts the person's `role`/`id`/`key` back into it (iOS apps don't share Safari's storage). The lock screen also accepts a pasted personal link.
+- Nana's tablet (APK / `role=nana`) never registers the service worker or shows the Install button.
+
 ## Conventions
 - Anything written to `innerHTML` that comes from the DB must go through `esc()`.
 - Prefer `update()` with path keys over `set()` on shared nodes (avoids overwriting other devices' writes).
-- Cache-busting: bump `APP_VERSION` (core), `__NANA_PAGE_VERSION` + `?v=` in index.html, and the `--nana-styles-version` var in styles.css **together**; the footer shows a warning if they differ.
+- Cache-busting: bump `APP_VERSION` (core), `__NANA_PAGE_VERSION` + `?v=` in index.html (including `nana-pwa.js`), and the `--nana-styles-version` var in styles.css **together**; the footer shows a warning if they differ.
 
 ## Known open items
-- daily-js is loaded unpinned from unpkg – pin a tested version.
+- daily-js is pinned in index.html (`@0.95.0`) – bump it deliberately after testing a real call.
 - Presence times use the tablet clock (drift can show false "offline").

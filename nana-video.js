@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, update, push, onValue } from "./nana-core.js?v=2.9.31";
+import { $, NanaCore, esc, askNana, update, push, onValue } from "./nana-core.js?v=2.9.34";
 
 const { role, isAdminFamilyMember, senderName, refs, settings, state, hooks, showScreen, CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID } = NanaCore;
 // Strictly limit queue editing/adding/deleting/sorting to Admin (Ryan); other family members can only Play, Pause & Make Active
@@ -25,6 +25,11 @@ let lastWorkingProgressStartMs = 0;
 const failedVideoIdsInRun = new Set();
 const notifiedBrokenVideoIds = new Set();
 const videoRetryCountInRun = new Map();
+// Set when Play is requested and cleared once frames actually play, so extra taps while
+// a slow video is loading don't flip it straight back to Pause (max 20s, then taps work again)
+const VIDEO_STARTUP_TAP_LOCK_MS = 20000;
+let videoStartupPendingSinceMs = 0;
+const isVideoStartupPending = () => videoStartupPendingSinceMs > 0 && (Date.now() - videoStartupPendingSinceMs) < VIDEO_STARTUP_TAP_LOCK_MS;
 const MAX_AUTO_VIDEO_RETRIES = 3;
 let videoRetryTimer = null;
 
@@ -324,7 +329,8 @@ export function syncVideoUI(customStatusMessage = null) {
       btn.style.background = '#475569';
       btn.style.borderColor = '#fbbf24';
     } else {
-      btn.innerText = playing ? '⏸️ Pause Video' : '▶️ Play Video';
+      const loadingNow = playing && role === 'nana' && isVideoStartupPending();
+      btn.innerText = loadingNow ? '⏳ Loading...' : (playing ? '⏸️ Pause Video' : '▶️ Play Video');
       btn.style.background = playing ? '#b45309' : '#059669';
       btn.style.borderColor = playing ? '#fde047' : '#4ade80';
     }
@@ -409,6 +415,7 @@ function startOrResumeVideo() {
   videoEl.removeAttribute('crossorigin');
   loadQueueItemIntoVideoElement(item);
   const myPlayToken = ++playAttemptToken;
+  videoStartupPendingSinceMs = Date.now();
 
   const targetResume = getSavedTimeForItem(item, index);
   const applySeek = () => {
@@ -443,6 +450,7 @@ function startOrResumeVideo() {
         pauseVideoAndSavePosition('low_power_unplugged');
         return;
       }
+      if (!videoEl.paused && videoEl.readyState >= 3) videoStartupPendingSinceMs = 0;
       requestVideoWakeLock();
       keepScreenAwakeIfPlayingVideo();
       syncVideoUI();
@@ -494,6 +502,11 @@ function performVideoPlayPauseToggle(pauseReason) {
     return;
   }
   if (!videoEl.paused) {
+    if (role === 'nana' && isVideoStartupPending()) {
+      NanaCore.logUxFriction?.('guard_reject', 'video_loading_tap_ignored', { reason: pauseReason });
+      syncVideoUI();
+      return;
+    }
     pauseVideoAndSavePosition(pauseReason);
   } else {
     if (videoEl.error) {
@@ -755,6 +768,10 @@ if (videoEl) {
     if (lastObservedVideoTime < 0 || curT < lastObservedVideoTime - 0.5) {
       resetVideoWatchdog(curT);
     } else if (curT > lastObservedVideoTime + 0.4) {
+      if (videoStartupPendingSinceMs) {
+        videoStartupPendingSinceMs = 0;
+        syncVideoUI();
+      }
       lastObservedVideoTime = curT;
       lastVideoProgressMs = Date.now();
       if (!lastWorkingProgressStartMs) lastWorkingProgressStartMs = lastVideoProgressMs;
@@ -762,6 +779,7 @@ if (videoEl) {
     saveCurrentVideoTime(false);
   });
   videoEl.addEventListener('playing', () => {
+    videoStartupPendingSinceMs = 0;
     clearTimeout(videoRetryTimer);
     videoRetryTimer = null;
     isHandlingVideoEnd = false;
@@ -770,6 +788,7 @@ if (videoEl) {
     hooks.broadcastScreen?.();
   });
   videoEl.addEventListener('pause', () => {
+    videoStartupPendingSinceMs = 0;
     if (!isHandlingVideoEnd && !videoEl.ended) saveCurrentVideoTime(true);
     syncVideoUI();
     startNormalDimCountdownOnPause();

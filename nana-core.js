@@ -1,7 +1,7 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.31";
+export const APP_VERSION = "2.9.34";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast };
@@ -32,15 +32,48 @@ export async function sha256Hex(str) {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+// Who this device is (role + member id), remembered so the installed home-screen app,
+// which always opens at "./?source=pwa", knows whose portal to show.
+const SAVED_PROFILE_KEY = 'nana_saved_profile';
+const readSavedProfile = () => {
+  try {
+    const p = JSON.parse(localStorage.getItem(SAVED_PROFILE_KEY) || 'null');
+    return (p && (p.role === 'nana' || p.role === 'family')) ? p : null;
+  } catch (_) { return null; }
+};
+
+// Accepts either the bare family key or a whole personal link pasted from Telegram
 window.submitManualKey = () => {
-  const val = ($('manual-key-input')?.value || '').trim();
-  if (val) {
-    localStorage.setItem('nana_service_token', val);
-    window.location.reload();
+  const raw = ($('manual-key-input')?.value || '').trim();
+  if (!raw) return;
+  let key = raw;
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const u = new URL(raw);
+      key = (u.searchParams.get('key') || '').trim();
+      const r = u.searchParams.get('role');
+      if (r === 'nana' || r === 'family') {
+        localStorage.setItem(SAVED_PROFILE_KEY, JSON.stringify({ role: r, id: u.searchParams.get('id') || '' }));
+      }
+    } catch (_) { key = ''; }
+    if (!key) { alert("That link doesn't contain an access key. Please paste your personal link from the Family Telegram Bot."); return; }
   }
+  localStorage.setItem('nana_service_token', key);
+  window.location.replace(window.location.pathname + '?source=pwa');
 };
 
 const params = new URLSearchParams(window.location.search);
+const IS_STANDALONE_APP = window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+const EXPLICIT_ROLE_IN_URL = !!params.get('role');
+if (!EXPLICIT_ROLE_IN_URL && (params.get('source') === 'pwa' || IS_STANDALONE_APP)) {
+  const saved = readSavedProfile();
+  if (saved) {
+    params.set('role', saved.role);
+    if (saved.id) params.set('id', saved.id);
+    params.delete('source');
+    window.history.replaceState({}, document.title, window.location.pathname + '?' + params.toString());
+  }
+}
 if (params.get('key')) {
   localStorage.setItem('nana_service_token', params.get('key').trim());
   const cleanUrl = new URL(window.location.href);
@@ -51,7 +84,9 @@ if (params.get('key')) {
 const SERVICE_TOKEN = (localStorage.getItem('nana_service_token') || '').trim();
 const TEST_MODE = params.get('test') === '1';
 const role = params.get('role') || 'nana';
-const callerId = (params.get('id') || 'ryan').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'ryan';
+// Family links without an ?id= fall back to a non-admin "Family" guest (never to the admin account)
+const DEFAULT_CALLER_ID = role === 'family' ? 'family' : 'ryan';
+const callerId = (params.get('id') || DEFAULT_CALLER_ID).toLowerCase().replace(/[^a-z0-9_-]/g, '') || DEFAULT_CALLER_ID;
 const autoAnswerFromTelegram = params.get('answer') === 'true';
 const isRealAndroidTablet = !!(window.AndroidBridge || /Lenovo|TB-|Tab/i.test(navigator.userAgent));
 
@@ -69,6 +104,9 @@ if (computedKeyHash !== EXPECTED_KEY_HASH) {
   throw new Error("Unauthorized: Valid access key required.");
 } else {
   showScreen(role === 'family' ? 'family-screen' : 'grid-screen');
+  if (EXPLICIT_ROLE_IN_URL && !TEST_MODE) {
+    try { localStorage.setItem(SAVED_PROFILE_KEY, JSON.stringify({ role, id: params.get('id') || '' })); } catch (_) {}
+  }
 }
 
 const PORTAL_NODE_ID = `nana_${computedKeyHash.slice(0, 24)}`;
@@ -193,7 +231,7 @@ export const FAMILY_NAMES = Object.fromEntries(CONFIG.familyMembers.map(m => [m.
 const resolveActiveMemberSnapshot = (membersList) => {
   const match = membersList.find(m => m.id === callerId);
   if (match) return { ...match };
-  if (params.get('id')) {
+  if (params.get('id') || role === 'family') {
     const pretty = prettifyMemberId(callerId);
     const fb = makeFallbackAvatarUrl(pretty, callerId);
     return { id: callerId, name: pretty, spokenName: pretty, photo: fb, fallback: fb, isBuiltIn: false, isCustom: true, hasProfilePhoto: false };
@@ -202,6 +240,21 @@ const resolveActiveMemberSnapshot = (membersList) => {
 };
 export const activeFamilyMember = resolveActiveMemberSnapshot(CONFIG.familyMembers);
 export const isAdminFamilyMember = (role === 'family' && callerId === 'ryan');
+
+// Remote APK installs are only accepted from this site or Ryan's own GitHub (https only)
+export function isTrustedApkUrl(url) {
+  let u;
+  try { u = new URL(String(url || '').trim()); } catch (_) { return false; }
+  if (u.protocol !== 'https:') return false;
+  const siteBase = window.location.origin + window.location.pathname.replace(/\/[^\/]*$/, '/');
+  const trustedPrefixes = [
+    siteBase,
+    'https://ryan-seg.github.io/NanaPhone/',
+    'https://github.com/ryan-seg/',
+    'https://raw.githubusercontent.com/ryan-seg/'
+  ];
+  return trustedPrefixes.some(p => u.href.toLowerCase().startsWith(p.toLowerCase()));
+}
 
 // --- 4. TEST MODE SANDBOX INTERCEPTOR ---
 if (TEST_MODE) {
@@ -553,13 +606,13 @@ export const NanaCore = {
   APP_VERSION, CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
   VOICE_DEFAULT_SILENCE_SEC,
   GOOGLE_SCRIPT_URL: CONFIG.googleScriptUrl,
-  role, callerId, autoAnswerFromTelegram, isRealAndroidTablet,
+  role, callerId, autoAnswerFromTelegram, isRealAndroidTablet, IS_STANDALONE_APP,
   activeFamilyMember, isAdminFamilyMember, isAdminFamily: isAdminFamilyMember,
   PORTAL_FEATURES, hasPortalFeature,
   FAMILY_NAMES, senderName: activeFamilyMember.name,
   basePath, db, refs, settings, state, hooks, audioCtx,
   showScreen, speakMsg, isBatteryVoiceCurrentlyMuted, isLowPowerMode, isVideoBlockedByLowPower, askNana,
-  makeFallbackAvatarUrl, bindFeatherTap,
+  makeFallbackAvatarUrl, bindFeatherTap, isTrustedApkUrl,
   isNanaVideoActivelyPlaying: () => false,
   isChatVideoActivelyPlaying: () => false,
   getCurrentQueueItem: () => null

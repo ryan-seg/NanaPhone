@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+<defs><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="96" height="96">
+ <rect width="96" height="96" fill="#fff"/>
+ <circle cx="70" cy="70" r="21" fill="#000"/>
+</mask>
+<mask id="b" maskUnits="userSpaceOnUse" x="0" y="0" width="96" height="96"><rect width="96" height="96" fill="#fff"/>
+ <path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z" fill="#000" transform="translate(59 59) scale(0.92)"/></mask></defs>
+<g fill="#fff" mask="url(#m)">
+ <circle cx="28" cy="34" r="8"/><circle cx="31" cy="23" r="8.5"/><circle cx="40" cy="16" r="9"/><circle cx="52" cy="16" r="9"/>
+ <circle cx="61" cy="23" r="8.5"/><circle cx="65" cy="34" r="8"/><circle cx="27" cy="45" r="6"/><circle cx="66" cy="45" r="6"/>
+ <ellipse cx="46.5" cy="40" rx="18" ry="22"/>
+ <rect x="39" y="58" width="15" height="12"/>
+ <path d="M8 94 C9 76 24 68 46.5 68 C69 68 84 76 85 94 Z"/>
+</g>
+<circle cx="70" cy="70" r="16" fill="#fff" mask="url(#b)"/>
+</svg>

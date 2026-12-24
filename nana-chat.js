@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.31";
+} from "./nana-core.js?v=2.9.34";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -1853,6 +1853,16 @@ let recVadAvailable = false;
 let recManualDone = false;
 let recCancelled = false;
 
+// Was enough real speech heard to send? Short replies ("Yes", "Love you") are only ~200-300ms of
+// detected speech, so a clearly-voiced peak needs just 200ms; quieter/borderline sound still needs 500ms.
+const VOICE_MIN_PEAK_RMS = 0.022;
+const VOICE_CLEAR_PEAK_RMS = 0.035;
+function heardEnoughSpeechToSend() {
+  if (recPeakVoiceRms < VOICE_MIN_PEAK_RMS) return false;
+  const minSpeechMs = recPeakVoiceRms >= VOICE_CLEAR_PEAK_RMS ? 200 : 500;
+  return recTotalSpeechMs >= minSpeechMs;
+}
+
 // --- WebM/Opus -> True Seekable OGG/Opus Remuxer (RFC 3533 / RFC 7845) ---
 // Chrome/Android MediaRecorder produces unseekable fragmented MP4 or duration-less WebM.
 // Remuxing raw WebM Opus packets into a real OGG/Opus container gives Telegram accurate
@@ -2270,7 +2280,7 @@ function ensureVoiceRecordOverlay() {
       return;
     }
     // If Nana taps Done before speaking at all, gently prompt her to speak instead of sending an empty recording
-    if (recVadAvailable && (recTotalSpeechMs < 500 || recPeakVoiceRms < 0.022)) {
+    if (recVadAvailable && !heardEnoughSpeechToSend()) {
       NanaCore.logUxFriction?.('voice_friction', 'Tapped Finished before speaking', {
         speechMs: Math.round(recTotalSpeechMs),
         peakRms: Number(recPeakVoiceRms.toFixed(3)),
@@ -2479,7 +2489,7 @@ window.startNanaVoiceRecording = async () => {
     activeRecChunks = [];
 
     // Block empty/silent voice notes even if Done was tapped manually
-    const noSpeechDetected = recVadAvailable && (recTotalSpeechMs < 550 || recPeakVoiceRms < 0.022);
+    const noSpeechDetected = recVadAvailable && !heardEnoughSpeechToSend();
     if (rawElapsedSec < 1.5 || blob.size < 1000 || noSpeechDetected) {
       NanaCore.logUxFriction?.('voice_friction', noSpeechDetected ? 'Blocked silent voice recording' : 'Blocked too-short voice recording', {
         elapsedSec: Number(rawElapsedSec.toFixed(1)),
@@ -2742,7 +2752,7 @@ window.startNanaVoiceRecording = async () => {
           speechStreak = 0;
         }
 
-        const voiceReadyNow = recTotalSpeechMs >= 500 && recPeakVoiceRms >= 0.022;
+        const voiceReadyNow = heardEnoughSpeechToSend();
         if (voiceReadyNow && $('nana-rec-done-btn')?.dataset.voiceReady !== '1') {
           setVoiceDoneButtonState(true);
         }
@@ -4428,6 +4438,13 @@ function syncChatPhotoBrowserOnHistoryUpdate() {
   renderChatPhotoBrowserSlide();
 }
 
+function flashPhotoBrowserNavBtn(id) {
+  const btn = $(id);
+  if (!btn) return;
+  btn.classList.add('feather-tap-flash');
+  setTimeout(() => btn.classList.remove('feather-tap-flash'), 200);
+}
+
 function ensureChatPhotoBrowserOverlay() {
   let ov = $('chat-photo-browser-overlay');
   if (ov) return ov;
@@ -4507,6 +4524,22 @@ function ensureChatPhotoBrowserOverlay() {
         photoBrowserIdx -= 1;
         renderChatPhotoBrowserSlide();
       }
+      return;
+    }
+    // Plain tap on a photo: right half = Older, left half = Newer (videos keep their own tap-to-play)
+    if (Math.hypot(dx, dy) > 24) return;
+    if (ev.target?.closest?.('#cpb-vid-stage') && $('cpb-vid-stage')?.style.display !== 'none') return;
+    const rect = stage.getBoundingClientRect();
+    const goOlder = ev.clientX >= rect.left + rect.width / 2;
+    resetPhotoBrowserIdleTimer();
+    if (goOlder && photoBrowserIdx < photoBrowserPhotos.length - 1) {
+      photoBrowserIdx += 1;
+      renderChatPhotoBrowserSlide();
+      flashPhotoBrowserNavBtn('cpb-next-btn');
+    } else if (!goOlder && photoBrowserIdx > 0) {
+      photoBrowserIdx -= 1;
+      renderChatPhotoBrowserSlide();
+      flashPhotoBrowserNavBtn('cpb-prev-btn');
     }
   }, { passive: true });
   stage?.addEventListener('pointercancel', () => { swipeStart = null; }, { passive: true });

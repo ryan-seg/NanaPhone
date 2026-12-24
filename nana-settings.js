@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.31";
+} from "./nana-core.js?v=2.9.34";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -834,6 +834,10 @@ window.pushApkUpdateToTablet = async () => {
   const url = String(inp?.value || '').trim();
   if (!/^https?:\/\/\S+/i.test(url)) {
     if (st) { st.style.color = '#f87171'; st.innerText = '⚠️ Enter a valid http(s):// APK URL'; }
+    return;
+  }
+  if (!NanaCore.isTrustedApkUrl(url)) {
+    if (st) { st.style.color = '#f87171'; st.innerText = '⚠️ For safety the tablet only installs https APKs from this site or github.com/ryan-seg'; }
     return;
   }
   try {
