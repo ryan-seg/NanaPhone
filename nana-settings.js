@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.30";
+} from "./nana-core.js?v=2.9.31";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -302,7 +302,12 @@ const fmtDelay = (sec) => {
             <button type="button" class="opt-btn" data-skey="tgAlertUnplugged" data-sval="true" onclick="toggleSetting('tgAlertUnplugged')">⚠️ Unplugged</button>
             <button type="button" class="opt-btn" data-skey="tgAlertPluggedIn" data-sval="true" onclick="toggleSetting('tgAlertPluggedIn')">🔌 Plugged Back In</button>
             <button type="button" class="opt-btn" data-skey="tgAlertBattery50" data-sval="true" onclick="toggleSetting('tgAlertBattery50')">🔋 Battery at 50%</button>
+            <button type="button" class="opt-btn" data-skey="tgAlertReturnAfterIdleEnabled" data-sval="true" onclick="toggleSetting('tgAlertReturnAfterIdleEnabled')">👋 Back After Idle</button>
           </div>
+          <div class="settings-sub" style="margin-bottom:4px;">👋 "Back After Idle" — alert family only after not using tablet for:</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('tgAlertReturnAfterIdleHours', [[2,'2h'],[3,'3h'],[4,'4h'],[6,'6h'],[8,'8h']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">🌅 Exclude morning use before:</div>
+          <div class="opt-row" style="margin-bottom:8px;">${optBtns('tgAlertReturnExcludeMorningUntilHour', [[0,'No Exclusion'],[9,'9am'],[10,'10am'],[11,'11am'],[12,'12pm']])}</div>
           <div class="opt-row" style="margin-bottom:8px;">
             <button class="opt-btn" onclick="muteBatteryVoiceForHours(0)">🔊 Unmute Battery Voice</button>
           </div>
