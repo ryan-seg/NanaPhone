@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.35";
+} from "./nana-core.js?v=2.9.36";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -23,11 +23,11 @@ let batteryAlertTxInFlight = false;
 
 async function postSystemFamilyChatAlert(text) {
   const cleanText = String(text || '').trim();
-  if (!cleanText) return;
+  if (!cleanText) return false;
   // Telegram group only — never clutter Nana's Family Chat feed with technical tablet status messages
   if (CONFIG?.googleScriptUrl && SERVICE_TOKEN) {
     try {
-      await fetch(CONFIG.googleScriptUrl, {
+      const res = await fetch(CONFIG.googleScriptUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
@@ -37,8 +37,12 @@ async function postSystemFamilyChatAlert(text) {
           text: cleanText
         })
       });
-    } catch (_) {}
+      return !!res?.ok;
+    } catch (_) {
+      return false;
+    }
   }
+  return false;
 }
 
 let prevTgAlertCharging = null;
@@ -1059,7 +1063,10 @@ function getNanaCurrentScreenState() {
   return 'home';
 }
 
-let lastKnownTouchAtMs = 0;
+const LAST_TOUCH_LOCAL_KEY = `nana_last_touch_ms_${PORTAL_NODE_ID}`;
+let lastKnownTouchAtMs = (() => {
+  try { return Number(localStorage.getItem(LAST_TOUCH_LOCAL_KEY) || 0); } catch (_) { return 0; }
+})();
 
 function formatIdleGapShort(gapMs) {
   const totalMin = Math.max(1, Math.round(gapMs / 60000));
@@ -1071,7 +1078,7 @@ function formatIdleGapShort(gapMs) {
 }
 
 function maybeSendReturnAfterIdleTelegramAlert(prevTouchTs, now) {
-  if (role !== 'nana' || !prevPresenceReady || NanaCore.isTelemetryPaused?.()) return;
+  if (role !== 'nana' || !prevPresenceReady || !state.settingsLoaded || NanaCore.isTelemetryPaused?.()) return;
   if (settings.tgAlertReturnAfterIdleEnabled !== true) return;
   if (!prevTouchTs || prevTouchTs <= 0) return;
 
@@ -1083,10 +1090,14 @@ function maybeSendReturnAfterIdleTelegramAlert(prevTouchTs, now) {
   const excludeUntilHour = Number(settings.tgAlertReturnExcludeMorningUntilHour ?? 11);
   if (excludeUntilHour > 0) {
     const localHour = new Date(now).getHours();
-    if (localHour < excludeUntilHour) return;
+    if (localHour < excludeUntilHour) {
+      NanaCore.logDiagEvent?.('alert', 'idle_skip_morning', `${formatIdleGapShort(gapMs)} away (hr=${localHour}<${excludeUntilHour})`);
+      return;
+    }
   }
 
-  const msgText = `👋 Nana is using her tablet again after ${formatIdleGapShort(gapMs)} away.`;
+  const gapLabel = formatIdleGapShort(gapMs);
+  const msgText = `👋 Nana is using her tablet again after ${gapLabel} away.`;
   const cooldownMs = Math.min(minGapMs, 3600000);
   let shouldPost = false;
   runTransaction(refs.alerts, current => {
@@ -1095,11 +1106,20 @@ function maybeSendReturnAfterIdleTelegramAlert(prevTouchTs, now) {
     if (now - (Number(cur.lastReturnFromIdleAlertAt) || 0) < cooldownMs) return;
     shouldPost = true;
     return { ...cur, lastReturnFromIdleAlertAt: now };
-  }).then(txRes => {
+  }).then(async txRes => {
     if (txRes.committed && shouldPost) {
-      return postSystemFamilyChatAlert(msgText);
+      const ok = await postSystemFamilyChatAlert(msgText);
+      if (ok) {
+        NanaCore.logDiagEvent?.('alert', 'back_after_idle', `Sent (${gapLabel} away)`);
+      } else {
+        NanaCore.logDiagEvent?.('err', 'back_after_idle_fail', 'Telegram POST failed');
+      }
+      return;
     }
-  }).catch(() => {});
+    NanaCore.logDiagEvent?.('alert', 'idle_skip_cooldown', `${gapLabel} away`);
+  }).catch(() => {
+    NanaCore.logDiagEvent?.('err', 'back_after_idle_fail', 'Telegram POST failed');
+  });
 }
 
 export function recordTouchActivity(customActivity = null) {
@@ -1111,12 +1131,13 @@ export function recordTouchActivity(customActivity = null) {
   const hrKey = `h${new Date(now).getHours()}`;
   pendingHourlyTouches[hrKey] = (pendingHourlyTouches[hrKey] || 0) + 1;
   const { batteryLevel, isCharging } = readTabletBatteryStatus();
-  if (!prevPresenceReady) return;
-  const prevTouchTs = lastKnownTouchAtMs;
-  lastKnownTouchAtMs = now;
-  lastTouchWriteMs = now;
-  maybeSendReturnAfterIdleTelegramAlert(prevTouchTs, now);
+  if (!prevPresenceReady || !state.settingsLoaded) return;
   const sNow = getNowMs();
+  const prevTouchTs = lastKnownTouchAtMs;
+  lastKnownTouchAtMs = sNow;
+  try { localStorage.setItem(LAST_TOUCH_LOCAL_KEY, String(sNow)); } catch (_) {}
+  lastTouchWriteMs = now;
+  maybeSendReturnAfterIdleTelegramAlert(prevTouchTs, sNow);
   const payload = {
     online: true,
     appState: 'foreground',
@@ -1268,9 +1289,13 @@ if (role === 'nana') {
   });
 
   const finalizePrevPresenceCapture = (val) => {
+    const remoteLastTouch = Number(val?.lastTouched || val?.lastActive || 0);
+    if (remoteLastTouch > lastKnownTouchAtMs) {
+      lastKnownTouchAtMs = remoteLastTouch;
+      try { localStorage.setItem(LAST_TOUCH_LOCAL_KEY, String(remoteLastTouch)); } catch (_) {}
+    }
     if (prevPresenceReady) return;
     bootPrevPresence = val || {};
-    lastKnownTouchAtMs = Number(bootPrevPresence.lastTouched || bootPrevPresence.lastActive || 0);
     prevPresenceReady = true;
     if (firebaseConnected && !NanaCore.isTelemetryPaused?.()) writeConnectedPresence();
     recordBackgroundHeartbeat(true);
