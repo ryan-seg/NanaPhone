@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.34";
+} from "./nana-core.js?v=2.9.35";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -339,7 +339,7 @@ const fmtDelay = (sec) => {
           <div class="settings-sub" style="margin-bottom:4px;">🛑 Hard Safety Limit (maximum recording length when Auto-Extend is ON):</div>
           <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceHardCapSec', [[60,'1m'],[90,'1m 30s'],[120,'2m'],[180,'3m']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">🤫 Auto-Send Once Nana Stops Talking (silence timeout):</div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceAutoSendSilenceSec', [[0,'Off (Tap Done)'],[3,'3s'],[5,'5s'],[6,'6s'],[8,'8s']])}</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceAutoSendSilenceSec', [[0,'Off (Tap Done)'],[3,'3s'],[4,'4s'],[5,'5s'],[6,'6s'],[8,'8s']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">🔇 Auto-Cancel If No Voice Heard (prevents silent messages):</div>
           <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceNoSpeechCancelSec', [[0,'Off'],[10,'10s'],[15,'15s'],[20,'20s']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">🛡️ Mic Noise Suppression &amp; Echo Cancel (turn Off if Nana's voice sounds clipped):</div>

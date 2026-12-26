@@ -1,4 +1,4 @@
-import { $, NanaCore } from "./nana-core.js?v=2.9.34";
+import { $, NanaCore } from "./nana-core.js?v=2.9.35";
 
 // --- Installable home-screen app (PWA) for family phones: Android + iPhone/iPad ---
 // Nana's tablet runs inside the APK (AndroidBridge) and is never offered an install or a service worker.
