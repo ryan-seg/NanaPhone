@@ -1,7 +1,7 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.34";
+export const APP_VERSION = "2.9.35";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast };
@@ -312,8 +312,17 @@ export const refs = {
   reloadFamilyCmd:  ref(db, `${basePath}/commands/reloadFamilyAt`),
   apkUpdateCmd:     ref(db, `${basePath}/commands/apkUpdate`),
   remoteAssistCmd:  ref(db, `${basePath}/commands/remoteAssist`),
-  connectedInfo:    ref(db, `.info/connected`)
+  connectedInfo:    ref(db, `.info/connected`),
+  serverTimeOffset: ref(db, `.info/serverTimeOffset`)
 };
+
+let serverTimeOffsetMs = 0;
+onValue(refs.serverTimeOffset, snap => {
+  const v = Number(snap.val());
+  if (Number.isFinite(v)) serverTimeOffsetMs = v;
+});
+export const serverNow = () => Date.now() + serverTimeOffsetMs;
+export const getServerTimeOffsetMs = () => serverTimeOffsetMs;
 
 if (TEST_MODE) set(refs.connectedMembers, CONFIG.familyMembers.map(m => m.id)).catch(() => {});
 
@@ -331,8 +340,8 @@ export const settings = {
   tgAlertReturnAfterIdleEnabled: false, tgAlertReturnAfterIdleHours: 4, tgAlertReturnExcludeMorningUntilHour: 11,
   lowPowerModeSetting: 'auto', lowPowerBlockVideo: true, lowPowerMaxBrightness: 50, lowPowerDimDelaySec: 45,
   showBulletinBar: true, showReadAloud: false, colorTheme: 'classic-dark',
-  voiceMessagingEnabled: true, voiceMessageMaxSec: 30, voiceAutoExtendEnabled: true, voiceHardCapSec: 120, voiceAutoSendSilenceSec: 6, voiceNoSpeechCancelSec: 15, voiceNoiseSuppression: true, voiceTvGuardMode: 'normal', nanaMessageEntryMode: 'choice',
-  keyboardLayout: 'qwerty', keyboardTimeoutSec: 60, keyGuardMs: 160, bulletinClearedAt: 0,
+  voiceMessagingEnabled: true, voiceMessageMaxSec: 30, voiceAutoExtendEnabled: true, voiceHardCapSec: 120, voiceAutoSendSilenceSec: 4, voiceNoSpeechCancelSec: 15, voiceNoiseSuppression: true, voiceTvGuardMode: 'normal', nanaMessageEntryMode: 'choice',
+  keyboardLayout: 'qwerty', keyboardTimeoutSec: 60, keyGuardMs: 160, callConfirmTimeoutSec: 30, bulletinClearedAt: 0,
   callingEnabled: TEST_MODE,
   showTodaysCallsBanner: true, periodicPopupsEnabled: true, unreadChatPopupMin: 30,
   radioPromptHours: [10, 15], videoPromptHours: [14, 19], speakQuestions: true,
@@ -600,7 +609,7 @@ export function hasPortalFeature(featureKey, member = activeFamilyMember) {
   return access[featureKey] !== false;
 }
 
-export const VOICE_DEFAULT_SILENCE_SEC = 6;
+export const VOICE_DEFAULT_SILENCE_SEC = 4;
 
 export const NanaCore = {
   APP_VERSION, CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
@@ -612,7 +621,7 @@ export const NanaCore = {
   FAMILY_NAMES, senderName: activeFamilyMember.name,
   basePath, db, refs, settings, state, hooks, audioCtx,
   showScreen, speakMsg, isBatteryVoiceCurrentlyMuted, isLowPowerMode, isVideoBlockedByLowPower, askNana,
-  makeFallbackAvatarUrl, bindFeatherTap, isTrustedApkUrl,
+  makeFallbackAvatarUrl, bindFeatherTap, isTrustedApkUrl, serverNow, getServerTimeOffsetMs,
   isNanaVideoActivelyPlaying: () => false,
   isChatVideoActivelyPlaying: () => false,
   getCurrentQueueItem: () => null
@@ -622,7 +631,20 @@ onValue(refs.familyMembers, snap => {
   const remoteMap = snap.val() || {};
   state.familyMembersSnap = remoteMap;
   state.familyMembersLoaded = true;
-  try { localStorage.setItem(CUSTOM_MEMBERS_CACHE_KEY, JSON.stringify(remoteMap)); } catch (_) {}
+  try {
+    localStorage.setItem(CUSTOM_MEMBERS_CACHE_KEY, JSON.stringify(remoteMap));
+  } catch (_) {
+    try {
+      const slimMap = {};
+      Object.entries(remoteMap).forEach(([k, v]) => {
+        if (v && typeof v === 'object') {
+          const { photoDataUrl, ...rest } = v;
+          slimMap[k] = rest;
+        }
+      });
+      localStorage.setItem(CUSTOM_MEMBERS_CACHE_KEY, JSON.stringify(slimMap));
+    } catch (__) {}
+  }
 
   const nextMembers = buildResolvedMemberList(remoteMap);
   CONFIG.familyMembers.splice(0, CONFIG.familyMembers.length, ...nextMembers);

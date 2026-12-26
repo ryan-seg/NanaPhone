@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.34";
+} from "./nana-core.js?v=2.9.35";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -9,6 +9,7 @@ const {
 } = NanaCore;
 
 const PAGE_LOAD_MS = Date.now();
+const getNowMs = () => (typeof NanaCore.serverNow === 'function' ? NanaCore.serverNow() : Date.now());
 let lastTouchWriteMs = 0;
 let webBatteryObj = null;
 let cachedBatteryLevel = null;
@@ -1115,14 +1116,15 @@ export function recordTouchActivity(customActivity = null) {
   lastKnownTouchAtMs = now;
   lastTouchWriteMs = now;
   maybeSendReturnAfterIdleTelegramAlert(prevTouchTs, now);
+  const sNow = getNowMs();
   const payload = {
     online: true,
     appState: 'foreground',
     currentScreen: getNanaCurrentScreenState(),
     lastExitHint: 'active_in_app',
-    lastTouched: now,
-    lastActive: now,
-    lastPing: now,
+    lastTouched: sNow,
+    lastActive: sNow,
+    lastPing: sNow,
     batteryLevel,
     isCharging,
     lowPowerMode: NanaCore.isLowPowerMode()
@@ -1148,7 +1150,7 @@ function recordBackgroundHeartbeat(force = false) {
     online: true,
     appState: isHidden ? 'backgrounded' : 'foreground',
     currentScreen: getNanaCurrentScreenState(),
-    lastPing: now,
+    lastPing: getNowMs(),
     batteryLevel,
     isCharging,
     lowPowerMode: NanaCore.isLowPowerMode()
@@ -1165,7 +1167,7 @@ window.resetIdleTimer = () => {
 window.addEventListener('pointerdown', () => {
   window.wakeScreenAndResetDimTimer?.();
   recordTouchActivity();
-}, { passive: true });
+}, { capture: true, passive: true });
 
 // --- 3. TABLET DISCONNECT, WIFI, BACKGROUND & SCREEN STATE TELEMETRY ---
 let lastBroadcastScreenState = '';
@@ -1201,7 +1203,7 @@ if (role === 'nana') {
       online: true,
       appState,
       networkOnline: navigator.onLine !== false,
-      lastConnectedAt: Date.now()
+      lastConnectedAt: getNowMs()
     };
     if (appState === 'foreground') payload.lastExitHint = 'active_in_app';
     update(refs.presence, payload).catch(() => {});
@@ -1501,7 +1503,7 @@ function isCallStateStale(callSnap, isOffline = false, silenceSec = 0) {
 
 function getSimpleNanaStatusSummary() {
   const p = state.presenceSnap || {};
-  const now = Date.now();
+  const now = getNowMs();
   const lastAliveMs = Math.max(Number(p.lastPing || 0), Number(p.lastConnectedAt || 0));
   const lastSeenMs = Math.max(lastAliveMs, Number(p.disconnectedAt || 0), Number(p.appStateChangedAt || 0));
   const silenceSec = lastSeenMs ? Math.floor((now - (lastAliveMs || lastSeenMs)) / 1000) : 0;
@@ -2317,7 +2319,7 @@ function buildUxFrictionReviewReport(entries) {
     `=== NanaPhone UX Friction Review Report ===`,
     `Generated: ${nowStr} | Portal Version: v${CONFIG.appVersion}`,
     `Tablet Status: ${p.online ? 'Online' : 'Offline'} | Screen: ${p.currentScreen || 'Unknown'} | Battery: ${p.batteryLevel != null ? `${p.batteryLevel}% (${p.isCharging ? 'Charging' : 'Unplugged'})` : 'Unknown'} | LowPower: ${p.lowPowerMode ? 'ON' : 'OFF'}`,
-    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 6}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
+    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 4}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
     ``
   ];
 
@@ -2735,7 +2737,7 @@ function build48hDiagnosticReport() {
     `=== NanaPhone 48-Hour Tablet Diagnostic & Usage Report ===`,
     `Generated: ${nowStr} | Portal Version: v${CONFIG.appVersion}`,
     `Tablet Status: ${p.online ? 'Online' : 'Offline'} | Screen: ${p.currentScreen || 'Unknown'} | Battery: ${p.batteryLevel != null ? `${p.batteryLevel}% (${p.isCharging ? 'Charging' : 'Unplugged'})` : 'Unknown'} | LowPower: ${p.lowPowerMode ? 'ON' : 'OFF'}`,
-    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 6}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
+    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 4}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
     ``,
     `--- 48h Usage Summary ---`,
     `  Calls: ${callOut} outgoing, ${callAns} answered, ${callMiss} missed${callEnds.length ? ` (avg ${avgCallSec}s)` : ''}`,
@@ -2920,6 +2922,27 @@ function pruneOldDiagEntriesIfNeeded(snapObj) {
   }
 }
 
+const UX_PRUNE_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+let lastPruneUxMs = 0;
+function pruneOldUxFrictionEntriesIfNeeded(snapObj) {
+  if (!isAdminFamilyMember) return;
+  const now = Date.now();
+  if (now - lastPruneUxMs < 300000) return;
+  const cutoff = now - UX_PRUNE_WINDOW_MS;
+  const patch = {};
+  let count = 0;
+  Object.entries(snapObj || {}).forEach(([k, v]) => {
+    if (!v || Number(v.ts || 0) < cutoff) {
+      patch[k] = null;
+      count++;
+    }
+  });
+  if (count > 0) {
+    lastPruneUxMs = now;
+    update(refs.uxFriction, patch).catch(() => {});
+  }
+}
+
 function renderRyan48hDiagCard() {
   if (role !== 'family' || !isAdminFamilyMember) return;
   const mount = $('ryan-48h-diag-mount');
@@ -2968,6 +2991,7 @@ if (role === 'family') {
     });
     onValue(query(refs.uxFriction, limitToLast(UX_LOG_LIMIT)), snap => {
       state.uxFrictionSnap = snap.val() || {};
+      pruneOldUxFrictionEntriesIfNeeded(state.uxFrictionSnap);
       renderRyanUxFrictionAndHelper();
       renderRyan48hDiagCard();
     });

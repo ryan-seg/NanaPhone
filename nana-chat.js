@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.34";
+} from "./nana-core.js?v=2.9.35";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -936,7 +936,11 @@ let chatBleedGuardTimer = null;
 function applyChatBleedThroughGuard(ms = 750) {
   if (role !== 'nana') return;
   chatKbClosedAtMs = Date.now();
-  const targets = [$('chat-photos-bar'), document.querySelector('#bulletin-modal .nana-nav-pills')].filter(Boolean);
+  const targets = [
+    $('chat-photos-bar'),
+    document.querySelector('#bulletin-modal .tg-header'),
+    document.querySelector('#bulletin-modal .nana-nav-pills')
+  ].filter(Boolean);
   targets.forEach(el => el.classList.add('chat-bleed-guard'));
   clearTimeout(chatBleedGuardTimer);
   chatBleedGuardTimer = setTimeout(() => {
@@ -1332,6 +1336,16 @@ window.sendNanaChatMessage = async (rawText) => {
     if (role === 'nana' && data?.ok) {
       NanaCore.markDiagMeaningfulAction?.();
       NanaCore.logDiagEvent?.('chat', 'text_sent', `${text.length} chars`);
+      document.querySelectorAll('#bulletin-modal .tg-send-btn').forEach(btn => {
+        btn.classList.add('is-sent-flash');
+        const prevHtml = btn.dataset.origHtml || btn.innerHTML;
+        btn.dataset.origHtml = prevHtml;
+        btn.innerHTML = '<span>✅ Sent!</span>';
+        setTimeout(() => {
+          btn.classList.remove('is-sent-flash');
+          if (btn.dataset.origHtml) btn.innerHTML = btn.dataset.origHtml;
+        }, 2500);
+      });
     }
     if (st) {
       st.style.color = data?.ok ? "#4ade80" : "#f87171";
@@ -1846,6 +1860,7 @@ let recStartedAtMs = 0;
 let recDeadlineMs = 0;
 let recHardDeadlineMs = 0;
 let recLastSpeechAtMs = 0;
+let recNoSpeechStartMs = 0;
 let recTotalSpeechMs = 0;
 let recPeakVoiceRms = 0;
 let recLastHeardUiMs = 0;
@@ -2298,6 +2313,7 @@ function ensureVoiceRecordOverlay() {
       }
       recDeadlineMs = Math.min(recHardDeadlineMs, Math.max(recDeadlineMs, Date.now() + 15000));
       recLastSpeechAtMs = Date.now();
+      recNoSpeechStartMs = Date.now();
       return;
     }
     recManualDone = true;
@@ -2341,20 +2357,15 @@ window.startNanaVoiceRecording = async () => {
   const useNoiseSupp = settings.voiceNoiseSuppression !== false;
   const audioConstraint = useNoiseSupp
     ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
-    : true;
+    : { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
   let acquiredStream = null;
   try {
     acquiredStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
   } catch (err) {
-    if (useNoiseSupp) {
-      try {
-        acquiredStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      } catch (fallbackErr) {
-        console.warn('Mic access denied:', fallbackErr);
-        acquiredStream = null;
-      }
-    } else {
-      console.warn('Mic access denied:', err);
+    try {
+      acquiredStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (fallbackErr) {
+      console.warn('Mic access denied:', fallbackErr);
       acquiredStream = null;
     }
   } finally {
@@ -2385,8 +2396,8 @@ window.startNanaVoiceRecording = async () => {
     const aTrack = activeRecStream.getAudioTracks?.()[0];
     if (aTrack && typeof aTrack.getSettings === 'function') {
       const ts = aTrack.getSettings();
-      console.debug('[NanaVoice] mic track settings:', ts);
-      NanaCore.logDiagEvent?.('media', 'mic_settings', `ns=${ts.noiseSuppression} ec=${ts.echoCancellation} agc=${ts.autoGainControl} sr=${ts.sampleRate || '?'}`);
+      console.debug('[NanaVoice] mic requested vs applied:', { requested: audioConstraint, applied: ts });
+      NanaCore.logDiagEvent?.('media', 'mic_settings', `req=${useNoiseSupp ? 1 : 0} ns=${ts.noiseSuppression} ec=${ts.echoCancellation} agc=${ts.autoGainControl} sr=${ts.sampleRate || '?'}`);
     }
   } catch (_) {}
 
@@ -2634,10 +2645,11 @@ window.startNanaVoiceRecording = async () => {
   }
 
   const autoStatusEl = $('nana-rec-auto-status');
-  const defaultSilenceSec = NanaCore.VOICE_DEFAULT_SILENCE_SEC ?? 6;
+  const defaultSilenceSec = NanaCore.VOICE_DEFAULT_SILENCE_SEC ?? 4;
   const autoSilenceSec = Math.max(0, Number(settings.voiceAutoSendSilenceSec ?? defaultSilenceSec) || 0);
   const autoSilenceMs = autoSilenceSec * 1000;
   recLastSpeechAtMs = Date.now();
+  recNoSpeechStartMs = Date.now();
   let silencePhaseActive = false;
 
   if (autoStatusEl) {
@@ -2781,9 +2793,10 @@ window.startNanaVoiceRecording = async () => {
         }
         if (cdLiveEl) cdLiveEl.textContent = '';
 
-        if (!hasSpoken && noSpeechCancelMs > 0 && elapsedMs >= noSpeechCancelMs) {
+        const noSpeechElapsedMs = Math.max(0, now - (recNoSpeechStartMs || recStartedAtMs));
+        if (!hasSpoken && noSpeechCancelMs > 0 && noSpeechElapsedMs >= noSpeechCancelMs) {
           NanaCore.logUxFriction?.('voice_friction', `No voice heard after ${noSpeechCancelSec}s (auto-cancelled)`, {
-            elapsedSec: Math.round(elapsedMs / 1000),
+            elapsedSec: Math.round(noSpeechElapsedMs / 1000),
             peakRms: Number(recPeakVoiceRms.toFixed(3))
           });
           cancelNanaVoiceRecording(true);
@@ -2858,7 +2871,7 @@ window.startNanaVoiceRecording = async () => {
     const progEl = $('nana-rec-progress');
 
     if (autoExtendEnabled && hardRemMs > 15000 && !continuousTvNoise) {
-      if (cdEl) cdEl.innerText = hasSpoken ? '🎙️ Recording your voice...' : 'Just talk normally to the tablet';
+      if (cdEl) cdEl.innerText = 'Listening…';
       if (progEl) {
         const usedPct = Math.min(100, ((now - recStartedAtMs) / Math.max(1000, recHardDeadlineMs - recStartedAtMs)) * 100);
         progEl.style.width = `${Math.max(8, 100 - usedPct)}%`;

@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.34";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.34";
+} from "./nana-core.js?v=2.9.35";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.35";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -491,12 +491,13 @@ window.openCallConfirmation = (member) => {
   note.innerText = missed > 0 ? `📞 ${member.name} tried calling you ${missed} ${missed === 1 ? 'time' : 'times'}` : '';
   note.style.display = missed > 0 ? 'block' : 'none';
   $('confirm-modal').style.display = 'flex';
-  let s = 15;
+  const confirmSec = Math.max(10, Number(settings.callConfirmTimeoutSec ?? 30) || 30);
+  let s = confirmSec;
   $('confirm-timer').innerText = s;
   clearInterval(confirmTimer);
   confirmTimer = setInterval(() => {
     if (--s <= 0) {
-      NanaCore.logUxFriction?.('call_friction', `Call confirm timed out (15s) for ${member.name}`, { target: member.name });
+      NanaCore.logUxFriction?.('call_friction', `Call confirm timed out (${confirmSec}s) for ${member.name}`, { target: member.name });
       window.dismissCallConfirm();
     } else $('confirm-timer').innerText = s;
   }, 1000);
