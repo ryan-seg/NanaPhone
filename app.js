@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.37";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.37";
+} from "./nana-core.js?v=2.9.38";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.38";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -1841,6 +1841,7 @@ if (role === 'family') {
     btn.removeAttribute('onclick');
     NanaCore.bindFeatherTap(btn, (ev) => orig.call(btn, ev), { instant: true });
   });
+  NanaCore.bindFeatherTap($('confirm-photo'), () => window.executeConfirmedCall(), { instant: false, maxMovePx: 36 });
 }
 
 if (!document.querySelector('.screen.active')) {

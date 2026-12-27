@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.37";
+} from "./nana-core.js?v=2.9.38";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -2023,7 +2023,7 @@ if (role === 'nana') {
 }
 
 // --- 6. PASSIVE UX FRICTION, GUARD-REJECTION LOGGER & REMOTE HELPER ACTIONS ---
-const INTERACTIVE_UX_SEL = 'button, a, input, select, textarea, summary, [role="button"], .family-card, .nav-pill-btn, .staff-pill, .tg-text-display, .message-ticker-bar, .video-stage-box, .nana-chat-video-stage, .patience-card, #ringing-screen, #patience-board, .ch-key-btn, .nana-ss-overlay, .nana-predict-btn, .emoji-key-btn, .kb-letter-btn, .tg-send-btn, .chat-photos-btn, .cpb-close-btn, .cpb-nav-btn, .cpb-stage';
+const INTERACTIVE_UX_SEL = 'button, a, input, select, textarea, summary, [role="button"], #confirm-photo, .family-card, .nav-pill-btn, .staff-pill, .tg-text-display, .message-ticker-bar, .video-stage-box, .nana-chat-video-stage, .patience-card, #ringing-screen, #patience-board, .ch-key-btn, .nana-ss-overlay, .nana-predict-btn, .emoji-key-btn, .kb-letter-btn, .tg-send-btn, .chat-photos-btn, .cpb-close-btn, .cpb-nav-btn, .cpb-stage';
 const UX_LOG_LIMIT = 150;
 let lastUxWriteMs = 0;
 let lastUxDedupKey = '';
@@ -2078,7 +2078,7 @@ if (role === 'nana') {
   };
 
   const getTopmostUxScopeRoot = () => {
-    const modalIds = ['confirm-modal', 'nana-question-modal', 'chat-photo-browser-overlay', 'care-home-staff-modal', 'bulletin-modal'];
+    const modalIds = ['nana-voice-record-overlay', 'nana-reply-chooser-overlay', 'confirm-modal', 'nana-question-modal', 'chat-photo-browser-overlay', 'care-home-staff-modal', 'bulletin-modal'];
     for (const id of modalIds) {
       const m = $(id);
       if (m && getComputedStyle(m).display !== 'none') return m;
@@ -2167,6 +2167,9 @@ if (role === 'nana') {
     const touchMs = Math.max(0, now - start.ts);
     const xPct = Math.round((e.clientX / Math.max(1, window.innerWidth || 1)) * 100);
     const yPct = Math.round((e.clientY / Math.max(1, window.innerHeight || 1)) * 100);
+    // Ignore accidental tablet bezel/case brushes and prolonged resting-hand holds
+    if ((xPct <= 1 || xPct >= 99) && touchMs < 40) return;
+    if (touchMs > 3000) return;
     const interactive = start.target?.closest?.(INTERACTIVE_UX_SEL);
 
     // 1. Rage tap detection (3+ taps within 2s & 90px)

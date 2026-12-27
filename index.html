@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="MyraCall">
   <meta name="application-name" content="MyraCall">
   <meta name="theme-color" content="#0f5866">
-  <meta name="nanaphone-page-version" content="2.9.37">
+  <meta name="nanaphone-page-version" content="2.9.38">
   <link rel="icon" href="brand/favicon/favicon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="brand/favicon/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="apple-touch-icon" href="brand/pwa/apple-touch-icon.png?v=2">
@@ -31,7 +31,7 @@
     })();
   </script>
   <script>
-    window.__NANA_PAGE_VERSION = "2.9.37";
+    window.__NANA_PAGE_VERSION = "2.9.38";
     (function () {
       var checkIv, reloadIv;
       function ok() {
@@ -60,14 +60,14 @@
   <title>MyraCall</title>
   <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
   <script defer crossorigin src="https://unpkg.com/@daily-co/daily-js@0.95.0" onerror="if(!this.dataset.fb){this.dataset.fb='1';var s=document.createElement('script');s.defer=true;s.crossOrigin='anonymous';s.src='https://cdn.jsdelivr.net/npm/@daily-co/daily-js@0.95.0';document.head.appendChild(s);}"></script>
-  <link rel="stylesheet" href="styles.css?v=2.9.37">
+  <link rel="stylesheet" href="styles.css?v=2.9.38">
   <link rel="stylesheet" href="games/spider-solitaire.css?v=2.9.8">
 </head>
 <body>
   <!-- Top 62px No-Touch Orientation Banner (Day, Time of Day, Date & Clock) -->
   <div id="nana-top-orientation-bar"></div>
 
-  <div id="brightness-overlay" onclick="wakeScreenAndResetDimTimer()"></div>
+  <div id="brightness-overlay"></div>
 
   <div id="night-dimmer" onclick="wakeFromNightMode()">
     <div id="night-clock" style="font-size:5.5rem;font-weight:bold;color:#fef08a;"></div>
@@ -99,10 +99,11 @@
     </div>
   </div>
 
-  <!-- Confirm Call Screen (15s Auto-Cancel) -->
+  <!-- Confirm Call Screen (30s Auto-Cancel) -->
   <div id="confirm-modal">
     <h1 id="confirm-prompt-title" style="font-size:3.2rem;color:#ffff00;margin:0 0 14px 0;">Call Family?</h1>
-    <img id="confirm-photo" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Family Member">
+    <img id="confirm-photo" role="button" aria-label="Tap to call" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Family Member">
+    <p style="font-size:1.25rem;color:#86efac;font-weight:800;margin:0 0 6px 0;">Tap photo or green button to call</p>
     <p id="confirm-missed-note" style="font-size:1.5rem;color:#fca5a5;margin:0 0 6px 0;font-weight:800;display:none;"></p>
     <p style="font-size:1.5rem;color:#cbd5e1;margin:0;">Cancels in <span id="confirm-timer" style="color:#f87171;font-weight:bold;">30</span>s</p>
     <div class="confirm-btn-row">
@@ -180,9 +181,9 @@
       <div id="nana-word-suggestions" class="nana-word-suggestions"></div>
       <div id="senior-kb-letters-container" class="kb-rows-wrapper"></div>
       <div class="kb-bottom-bar" style="grid-template-columns: 2.5fr 2.0fr 5.0fr;">
-        <button class="kb-letter-btn kb-view-msgs-btn" style="background:#334155;color:#fff;" onpointerdown="kbHideTapped(event)" onclick="kbHideTapped(event)">⬅️ Back to Chat</button>
-        <button class="kb-letter-btn" style="background:#991b1b;color:#fef08a;border-color:#f87171;font-size:clamp(1.1rem,1.9vw,1.45rem);" onpointerdown="deleteLastSeniorWord(event)">⌫ Word</button>
-        <button class="kb-letter-btn" style="background:var(--key-bg);" onpointerdown="typeSeniorKey(' ', event)">SPACE BAR</button>
+        <button class="kb-letter-btn kb-view-msgs-btn" style="--kb-cap-bg:#334155;color:#fff;" onpointerdown="kbHideTapped(event)" onclick="kbHideTapped(event)">⬅️ Back to Chat</button>
+        <button class="kb-letter-btn" style="--kb-cap-bg:#991b1b;--kb-cap-border:#f87171;color:#fef08a;font-size:clamp(1.1rem,1.9vw,1.45rem);" onpointerdown="deleteLastSeniorWord(event)">⌫ Word</button>
+        <button class="kb-letter-btn" style="--kb-cap-bg:var(--key-bg);" onpointerdown="typeSeniorKey(' ', event)">SPACE BAR</button>
       </div>
     </div>
   </div>
@@ -714,14 +715,14 @@
     </div>
   </div>
 
-  <script type="module" src="nana-core.js?v=2.9.37"></script>
-  <script type="module" src="nana-settings.js?v=2.9.37"></script>
-  <script type="module" src="nana-chat.js?v=2.9.37"></script>
-  <script type="module" src="nana-video.js?v=2.9.37"></script>
-  <script type="module" src="nana-popups.js?v=2.9.37"></script>
-  <script type="module" src="nana-telemetry.js?v=2.9.37"></script>
-  <script type="module" src="nana-members.js?v=2.9.37"></script>
-  <script type="module" src="app.js?v=2.9.37"></script>
-  <script type="module" src="nana-pwa.js?v=2.9.37"></script>
+  <script type="module" src="nana-core.js?v=2.9.38"></script>
+  <script type="module" src="nana-settings.js?v=2.9.38"></script>
+  <script type="module" src="nana-chat.js?v=2.9.38"></script>
+  <script type="module" src="nana-video.js?v=2.9.38"></script>
+  <script type="module" src="nana-popups.js?v=2.9.38"></script>
+  <script type="module" src="nana-telemetry.js?v=2.9.38"></script>
+  <script type="module" src="nana-members.js?v=2.9.38"></script>
+  <script type="module" src="app.js?v=2.9.38"></script>
+  <script type="module" src="nana-pwa.js?v=2.9.38"></script>
 </body>
 </html>

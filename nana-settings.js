@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.37";
+} from "./nana-core.js?v=2.9.38";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -465,7 +465,7 @@ export function applyScreenBrightness(targetPercent, dimmed = false) {
   if (overlay) {
     const divisor = state.isPhotoScreensaverActive ? 180 : 105;
     overlay.style.opacity = inCallOrRinging ? '0' : Math.max(0, Math.min(0.90, (100 - pct) / divisor)).toFixed(2);
-    overlay.style.pointerEvents = isScreenDimmed ? 'auto' : 'none';
+    overlay.style.pointerEvents = 'none';
   }
 
   const effectiveDelay = getEffectiveDimDelaySec();
