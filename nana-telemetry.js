@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.38";
+} from "./nana-core.js?v=2.9.39";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -897,7 +897,14 @@ function applyPowerModeFromChargingState(isCharging, level) {
   }
 }
 
-let pluggedPeakBatteryLevel = null;
+let pluggedPeakBatteryLevel = (() => {
+  try {
+    const v = Number(localStorage.getItem('nana_plugged_peak_batt'));
+    return (Number.isFinite(v) && v > 0 && v <= 100) ? v : null;
+  } catch (_) {
+    return null;
+  }
+})();
 
 function syncUnpluggedBannerAndVoice(level, isCharging) {
   if (role !== 'nana') return;
@@ -911,6 +918,7 @@ function syncUnpluggedBannerAndVoice(level, isCharging) {
         const prevReduction = Number(state.screensaverPowerReductionPct || 0);
         if (pluggedPeakBatteryLevel === null || level >= pluggedPeakBatteryLevel) {
           pluggedPeakBatteryLevel = level;
+          try { localStorage.setItem('nana_plugged_peak_batt', String(level)); } catch (_) {}
           state.isBatteryDecreasingWhilePlugged = false;
           state.screensaverPowerReductionPct = 0;
         } else {
@@ -936,6 +944,7 @@ function syncUnpluggedBannerAndVoice(level, isCharging) {
       }
     } else {
       pluggedPeakBatteryLevel = null;
+      try { localStorage.removeItem('nana_plugged_peak_batt'); } catch (_) {}
       state.isBatteryDecreasingWhilePlugged = false;
       state.screensaverPowerReductionPct = 0;
       hooks.stopPhotoScreensaver?.('unplugged');
@@ -1677,19 +1686,18 @@ function renderRyanControlsInsights() {
     acc = document.createElement('details');
     acc.id = 'ryan-insights-accordion';
     acc.className = 'controls-accordion';
+    acc.dataset.ctrlTab = 'tools';
     acc.innerHTML = `
       <summary><span>📊 Usage Stats &amp; Video Alerts</span><span id="ryan-insights-acc-meta" class="controls-acc-meta"></span></summary>
       <div class="controls-acc-body"><div id="ryan-media-insights-card" class="settings-card"></div></div>
     `;
     const shared = $('shared-settings-cards');
-    const toolbar = shared?.querySelector?.('.controls-toolbar');
-    if (toolbar && toolbar.parentNode) {
-      toolbar.after(acc);
-    } else if (shared) {
-      shared.prepend(acc);
+    if (shared) {
+      shared.appendChild(acc);
     } else {
-      mount.prepend(acc);
+      mount.appendChild(acc);
     }
+    window.applyControlsTabVisibility?.();
     card = $('ryan-media-insights-card');
   }
   if (!card) return;
@@ -1713,7 +1721,7 @@ function renderRyanControlsInsights() {
   const historyRows = dayKeys.length
     ? dayKeys.map(k => {
         const d = usage[k] || {};
-        return `<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px solid rgba(148,163,184,0.15);"><span>${esc(k)}</span><span>🎬 ${formatMediaDurationNearest5m(d.videoSec)} &nbsp;|&nbsp; 🎻 ${formatMediaDurationNearest5m(d.radioSec)} &nbsp;|&nbsp; 🕷️ ${fmtPatienceMin(d.patienceSec)} (${fmtGames(d.patienceGames)})</span></div>`;
+        return `<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;padding:4px 0;border-bottom:1px solid rgba(148,163,184,0.15);"><span>${esc(k)}</span><span>🎬 ${formatMediaDurationNearest5m(d.videoSec)} &nbsp;|&nbsp; 🎻 ${formatMediaDurationNearest5m(d.radioSec)} &nbsp;|&nbsp; 🕷️ ${fmtPatienceMin(d.patienceSec)} (${fmtGames(d.patienceGames)})</span></div>`;
       }).join('')
     : `<div style="color:#94a3b8;">No daily stats recorded yet.</div>`;
 
@@ -2518,6 +2526,7 @@ function renderRyanUxFrictionAndHelper() {
     acc = document.createElement('details');
     acc.id = 'ryan-ux-accordion';
     acc.className = 'controls-accordion';
+    acc.dataset.ctrlTab = 'tools';
     acc.innerHTML = `
       <summary><span>🛟 Remote Helper &amp; UX Friction Log</span><span id="ryan-ux-acc-meta" class="controls-acc-meta"></span></summary>
       <div class="controls-acc-body"><div id="ryan-ux-card" class="settings-card"></div></div>
@@ -2525,12 +2534,13 @@ function renderRyanUxFrictionAndHelper() {
     const insightsAcc = $('ryan-insights-accordion');
     const shared = $('shared-settings-cards');
     if (insightsAcc && insightsAcc.parentNode) {
-      insightsAcc.after(acc);
+      insightsAcc.before(acc);
     } else if (shared) {
-      shared.prepend(acc);
+      shared.appendChild(acc);
     } else {
-      mount.prepend(acc);
+      mount.appendChild(acc);
     }
+    window.applyControlsTabVisibility?.();
     card = $('ryan-ux-card');
   }
   if (!card) return;
@@ -2581,8 +2591,8 @@ function renderRyanUxFrictionAndHelper() {
     : '<div style="color:#94a3b8;font-size:0.86rem;padding:8px 0;">No friction events in this view yet.</div>';
 
   const filterBtnStyle = (m) => uxFilterMode === m
-    ? 'background:#0284c7;border-color:#38bdf8;color:#fff;padding:4px 10px;font-size:0.8rem;'
-    : 'padding:4px 10px;font-size:0.8rem;';
+    ? 'background:#0284c7;border-color:#38bdf8;color:#fff;padding:5px 10px;font-size:0.8rem;'
+    : 'padding:5px 10px;font-size:0.8rem;';
 
   card.innerHTML = `
     <div class="settings-label"><span>🛟 Remote Helper Actions</span><span id="lbl-remote-assist-status" style="font-size:0.84rem;color:#38bdf8;"></span></div>
@@ -2605,9 +2615,9 @@ function renderRyanUxFrictionAndHelper() {
     <div class="settings-sub" style="margin-bottom:6px;">${guardCount} guard blocks • ${tapCount} tap issues • ${voiceCount} voice issues (last ${UX_LOG_LIMIT} kept).</div>
     <div class="opt-row" style="margin-bottom:8px;">
       <button type="button" class="opt-btn" style="background:#059669;border-color:#6ee7b7;color:#fff;font-weight:800;" onclick="copyUxFrictionReport()">📋 Copy Review Report</button>
-      <button type="button" class="opt-btn" style="flex:0;padding:6px 11px;font-size:0.82rem;" onclick="downloadUxFrictionReport('txt')">⬇️ .txt</button>
-      <button type="button" class="opt-btn" style="flex:0;padding:6px 11px;font-size:0.82rem;" onclick="downloadUxFrictionReport('json')">⬇️ .json</button>
-      <button type="button" class="opt-btn" style="flex:0;padding:6px 10px;font-size:0.82rem;background:#334155;" onclick="if(confirm('Clear all logged UX friction events?')) clearUxFrictionLog()">🧹 Clear</button>
+      <button type="button" class="opt-btn controls-action-btn" onclick="downloadUxFrictionReport('txt')">⬇️ .txt</button>
+      <button type="button" class="opt-btn controls-action-btn" onclick="downloadUxFrictionReport('json')">⬇️ .json</button>
+      <button type="button" class="opt-btn controls-action-btn" style="background:#334155;" onclick="if(confirm('Clear all logged UX friction events?')) clearUxFrictionLog()">🧹 Clear</button>
     </div>
     <div class="opt-row" style="margin-bottom:8px;">
       <button type="button" class="opt-btn" style="${filterBtnStyle('all')}" onclick="setRyanUxFilter('all')">All</button>
@@ -2990,9 +3000,9 @@ function renderRyan48hDiagCard() {
       </div>
       <div class="opt-row">
         <button type="button" class="opt-btn" style="background:#059669;border-color:#6ee7b7;color:#fff;font-weight:800;" onclick="copy48hDiagReport()">📋 Copy 48h Report</button>
-        <button type="button" class="opt-btn" style="flex:0;padding:6px 11px;font-size:0.84rem;" onclick="download48hDiagReport('txt')">⬇️ .txt</button>
-        <button type="button" class="opt-btn" style="flex:0;padding:6px 11px;font-size:0.84rem;" onclick="download48hDiagReport('json')">⬇️ .json</button>
-        <button type="button" class="opt-btn" style="flex:0;padding:6px 10px;font-size:0.84rem;background:#334155;" onclick="if(confirm('Clear the 48-hour diagnostic log?')) clear48hDiagLog()">🧹 Clear</button>
+        <button type="button" class="opt-btn controls-action-btn" onclick="download48hDiagReport('txt')">⬇️ .txt</button>
+        <button type="button" class="opt-btn controls-action-btn" onclick="download48hDiagReport('json')">⬇️ .json</button>
+        <button type="button" class="opt-btn controls-action-btn" style="background:#334155;" onclick="if(confirm('Clear the 48-hour diagnostic log?')) clear48hDiagLog()">🧹 Clear</button>
       </div>
     </div>
   `;

@@ -1,5 +1,5 @@
 :root {
-  --nana-styles-version: "2.9.38";
+  --nana-styles-version: "2.9.39";
   --bg-main: #090d16; --bg-panel: #17212b; --bg-card: #1e293b; --bg-nameplate: #0f172a;
   --text-main: #ffffff; --text-accent: #fef08a; --text-muted: #cbd5e1;
   --border-main: #94a3b8; --border-accent: #facc15;
@@ -625,7 +625,7 @@ body.role-family #chat-photo-browser-overlay { padding: 14px 16px 20px 16px; }
 .confirm-btn-row { display: flex; gap: 20px; margin-top: 20px; }
 .confirm-btn { padding: 16px 36px; font-size: 2rem; font-weight: 900; border-radius: 22px; cursor: pointer; border: 4px solid #fff; }
 
-#admin-pin-modal, #settings-modal, #phone-guide-modal { display: none; position: fixed; inset: 0; background: rgba(9,13,22,0.98); z-index: 160; flex-direction: column; align-items: center; justify-content: flex-start; padding: 68px 16px 40px 16px; overflow-y: auto; color: #fff; text-align: center; }
+#admin-pin-modal, #settings-modal, #phone-guide-modal { display: none; position: fixed; inset: 0; background: rgba(9,13,22,0.98); z-index: 160; flex-direction: column; align-items: center; justify-content: flex-start; padding: 56px 12px 36px 12px; overflow-y: auto; overflow-x: hidden; overscroll-behavior-x: none; max-width: 100vw; color: #fff; text-align: center; }
 #settings-modal { z-index: 10001; }
 #phone-guide-modal { z-index: 10005; }
 .pin-dots { font-size: 3rem; letter-spacing: 14px; color: #fef08a; background: #1e293b; border: 3px solid #475569; border-radius: 16px; padding: 8px 28px; min-width: 240px; min-height: 70px; margin: 12px 0 18px 0; display: flex; align-items: center; justify-content: center; font-weight: 900; }
@@ -1101,18 +1101,85 @@ body.role-family #bulletin-modal .tg-sender-name { font-size: 0.95rem; }
 body.role-family #bulletin-modal .tg-msg-time { font-size: 0.8rem; }
 body.role-family #bulletin-modal .tg-msg-text { font-size: 1.05rem; line-height: 1.38; font-weight: 600; }
 
-/* Collapsible Sections for Remote Tablet Controls */
+/* Collapsible Sections & Category Tabs for Remote Tablet Controls */
+#family-settings-mount,
+#shared-settings-cards,
+#gear-settings-mount {
+  width: 100%;
+  max-width: 680px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+#settings-modal .file-versions-line,
+#admin-pin-modal .file-versions-line {
+  max-width: 100%;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
 .controls-toolbar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px;
-  width: 92vw;
-  max-width: 680px;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   margin-bottom: 10px;
+  box-sizing: border-box;
+}
+.controls-toolbar-actions {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.controls-action-btn {
+  flex: 0 0 auto !important;
+  width: auto !important;
+  min-width: max-content !important;
+  white-space: nowrap !important;
+  padding: 7px 12px !important;
+  font-size: 0.82rem !important;
+  line-height: 1.2 !important;
+}
+.controls-cat-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin-bottom: 10px;
+  box-sizing: border-box;
+}
+.controls-cat-btn {
+  padding: 9px 6px;
+  border-radius: 12px;
+  border: 2px solid #334155;
+  background: #0f172a;
+  color: #cbd5e1;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+  text-align: center;
+  line-height: 1.18;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.controls-cat-btn.active {
+  background: #0284c7;
+  border-color: #7dd3fc;
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(2, 132, 199, 0.4);
 }
 .controls-accordion {
-  width: 92vw;
-  max-width: 680px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   background: #162032;
   border: 2px solid #334155;
   border-radius: 18px;
@@ -1126,16 +1193,21 @@ body.role-family #bulletin-modal .tg-msg-text { font-size: 1.05rem; line-height:
 .controls-accordion > summary {
   list-style: none;
   cursor: pointer;
-  padding: 13px 16px;
+  padding: 12px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  font-size: 1.05rem;
+  gap: 8px;
+  min-width: 0;
+  font-size: 1.0rem;
   font-weight: 900;
   color: #fef08a;
   background: #1e293b;
   user-select: none;
+}
+.controls-accordion > summary > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .controls-accordion > summary::-webkit-details-marker { display: none; }
 .controls-accordion > summary::after {
@@ -1150,7 +1222,7 @@ body.role-family #bulletin-modal .tg-msg-text { font-size: 1.05rem; line-height:
   color: #38bdf8;
 }
 .controls-acc-meta {
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 800;
   color: #38bdf8;
   margin-left: auto;
@@ -1158,19 +1230,62 @@ body.role-family #bulletin-modal .tg-msg-text { font-size: 1.05rem; line-height:
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 52%;
+  max-width: 44%;
+  flex-shrink: 1;
+  min-width: 0;
 }
 .controls-acc-body {
   padding: 10px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
+#settings-modal .settings-card,
+#admin-pin-modal .settings-card,
 .controls-acc-body .settings-card {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   margin-bottom: 0;
   background: #0f172a;
   border-color: #334155;
+  padding: 12px;
+}
+#settings-modal .settings-label,
+#admin-pin-modal .settings-label {
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 4px 8px;
+  font-size: 1.0rem;
+}
+#settings-modal .settings-sub,
+#admin-pin-modal .settings-sub {
+  overflow-wrap: anywhere;
+}
+#settings-modal .opt-row,
+#admin-pin-modal .opt-row {
+  min-width: 0;
+  max-width: 100%;
+}
+#settings-modal .opt-btn,
+#admin-pin-modal .opt-btn {
+  min-width: 0;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.22;
+  padding: 8px 9px;
+  font-size: 0.88rem;
+}
+#settings-modal input,
+#admin-pin-modal input {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 /* Family-only Edit/Add Photo Caption Button in Chat */

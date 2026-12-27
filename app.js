@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.38";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.38";
+} from "./nana-core.js?v=2.9.39";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.39";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -16,7 +16,138 @@ const {
 const CLIENT_TAB_ID = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
 let callObject = null;
+let remoteVoiceFilterNodes = null;
+let lastAppliedCallNoiseCancel = null;
 let isJoiningOrInRoom = false;
+
+function teardownRemoteVoiceFilter() {
+  if (!remoteVoiceFilterNodes) return;
+  const n = remoteVoiceFilterNodes;
+  remoteVoiceFilterNodes = null;
+  [n.source, n.hp, n.presence, n.lp, n.comp, n.gain].forEach(node => {
+    try { node?.disconnect(); } catch (_) {}
+  });
+}
+
+function getCallRemoteAudioVol() {
+  return role === 'nana' ? Math.min(1.0, Math.max(0.2, (Number(settings.callVolume) || 85) / 100)) : 1.0;
+}
+
+function syncRemoteVoiceFilter(aTrack, ra) {
+  const ctx = NanaCore.audioCtx;
+  const wantFilter = (
+    role === 'family' &&
+    settings.callVoiceFilter !== false &&
+    aTrack &&
+    aTrack.readyState === 'live' &&
+    ctx &&
+    typeof ctx.createBiquadFilter === 'function'
+  );
+  if (!wantFilter) {
+    teardownRemoteVoiceFilter();
+    if (ra) {
+      ra.muted = false;
+      ra.volume = getCallRemoteAudioVol();
+    }
+    return false;
+  }
+  if (remoteVoiceFilterNodes?.track === aTrack) {
+    if (ctx.state === 'running') {
+      if (ra) ra.muted = true;
+    } else {
+      if (ra) {
+        ra.muted = false;
+        ra.volume = getCallRemoteAudioVol();
+      }
+      ctx.resume().then(() => {
+        if (remoteVoiceFilterNodes?.track === aTrack && ctx.state === 'running' && ra) ra.muted = true;
+      }).catch(() => {});
+    }
+    return true;
+  }
+  teardownRemoteVoiceFilter();
+  try {
+    const source = ctx.createMediaStreamSource(new MediaStream([aTrack]));
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 200;
+    hp.Q.value = 0.7;
+
+    const presence = ctx.createBiquadFilter();
+    presence.type = 'peaking';
+    presence.frequency.value = 2200;
+    presence.Q.value = 1.0;
+    presence.gain.value = 4.5;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 4200;
+    lp.Q.value = 0.7;
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -24;
+    comp.knee.value = 18;
+    comp.ratio.value = 3;
+    comp.attack.value = 0.01;
+    comp.release.value = 0.15;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 1.25;
+
+    source.connect(hp);
+    hp.connect(presence);
+    presence.connect(lp);
+    lp.connect(comp);
+    comp.connect(gain);
+    gain.connect(ctx.destination);
+
+    remoteVoiceFilterNodes = { track: aTrack, source, hp, presence, lp, comp, gain };
+    if (ctx.state === 'running') {
+      if (ra) ra.muted = true;
+    } else {
+      if (ra) {
+        ra.muted = false;
+        ra.volume = getCallRemoteAudioVol();
+      }
+      ctx.resume().then(() => {
+        if (remoteVoiceFilterNodes?.track === aTrack && ctx.state === 'running' && ra) ra.muted = true;
+      }).catch(() => {});
+    }
+    return true;
+  } catch (err) {
+    console.warn('Remote voice filter unavailable:', err);
+    teardownRemoteVoiceFilter();
+    if (ra) {
+      ra.muted = false;
+      ra.volume = getCallRemoteAudioVol();
+    }
+    return false;
+  }
+}
+
+function applyDailyNoiseCancellationSetting(co) {
+  if (!co || typeof co.updateInputSettings !== 'function') return;
+  const wantNc = settings.callNoiseCancellation !== false;
+  if (lastAppliedCallNoiseCancel === wantNc) return;
+  lastAppliedCallNoiseCancel = wantNc;
+  const procType = wantNc ? 'noise-cancellation' : 'none';
+  co.updateInputSettings({ audio: { processor: { type: procType } } })
+    .then(() => {
+      if (callObject !== co) return;
+      logCall(wantNc ? 'noise-cancel-on' : 'noise-cancel-off');
+      if (role === 'nana') {
+        NanaCore.logDiagEvent?.('call', wantNc ? 'noise_cancel_on' : 'noise_cancel_off', wantNc ? 'Daily Krisp enabled' : 'Daily Krisp disabled');
+      }
+    })
+    .catch((err) => {
+      if (callObject !== co) return;
+      logCall('noise-cancel-fallback', err?.message || err?.errorMsg || '');
+      if (role === 'nana') {
+        NanaCore.logDiagEvent?.('call', 'noise_cancel_fallback', String(err?.message || err?.errorMsg || 'unavailable').slice(0, 80));
+      }
+      try { co.setLocalAudio(true); } catch (_) {}
+    });
+}
 let didManuallyInitiateOrAnswerOnThisTab = false;
 let currentFacingMode = 'user';
 let pendingCallContact = null;
@@ -341,6 +472,12 @@ hooks.onSettingsChanged.push(() => {
     highlightValidDrops: settings.patienceHighlightDrops !== false,
     lockedCardDarkness: settings.patienceLockedCardDarkness || 'dark'
   });
+  if (callObject) {
+    applyDailyNoiseCancellationSetting(callObject);
+    const ra = $('remote-audio');
+    const aTrack = ra?.srcObject?.getAudioTracks?.()?.[0];
+    if (aTrack) syncRemoteVoiceFilter(aTrack, ra);
+  }
 });
 
 let lastContactsRenderSig = null;
@@ -837,6 +974,8 @@ function thisTabShouldBeInCall() {
 function teardownCallObject() {
   clearInterval(activeCamWatchdog);
   activeCamWatchdog = null;
+  teardownRemoteVoiceFilter();
+  lastAppliedCallNoiseCancel = null;
   if (!callObject) return teardownPromise;
   const co = callObject;
   callObject = null;
@@ -1047,10 +1186,10 @@ async function joinDailyRoom() {
         ra.volume = targetVol();
         playEl(ra);
       } else {
-        ra.muted = false;
         ra.volume = targetVol();
         if (ra.paused) playEl(ra);
       }
+      syncRemoteVoiceFilter(aTrack, ra);
     }
   };
 
@@ -1080,6 +1219,14 @@ async function joinDailyRoom() {
   co.on('camera-error', e => {
     logCall('camera-error', e?.errorMsg?.errorMsg || e?.errorMsg || '');
     showProblem('⚠️ Camera/mic error: ' + (e?.errorMsg?.errorMsg || 'check permissions'));
+  });
+  co.on('audio-processor-error', e => {
+    logCall('audio-proc-err', e?.errorMsg || e?.type || '');
+    if (role === 'nana') {
+      NanaCore.logDiagEvent?.('call', 'noise_cancel_err', String(e?.errorMsg || 'overload').slice(0, 80));
+    }
+    try { co.updateInputSettings({ audio: { processor: { type: 'none' } } }).catch(() => {}); } catch (_) {}
+    try { co.setLocalAudio(true); } catch (_) {}
   });
   co.on('nonfatal-error', e => logCall('nonfatal-error', e?.errorMsg || e?.type || ''));
   co.on('network-connection', e => {
@@ -1116,6 +1263,7 @@ async function joinDailyRoom() {
     logCall('joined');
     co.setLocalVideo(true);
     co.setLocalAudio(true);
+    applyDailyNoiseCancellationSetting(co);
 
     clearInterval(callBeatTimer);
     const beat = () => set(refs.callBeat, Date.now()).catch(() => {});
@@ -1137,6 +1285,8 @@ async function destroyDailyRoom() {
   rejoinAttempts = 0;
   clearInterval(callBeatTimer);
   callBeatTimer = null;
+  teardownRemoteVoiceFilter();
+  lastAppliedCallNoiseCancel = null;
   await teardownCallObject();
   if (callObject || isJoiningOrInRoom) return;
   ['remote-video', 'remote-audio', 'local-video'].forEach(id => {
