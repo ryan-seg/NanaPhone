@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.39";
+} from "./nana-core.js?v=2.9.40";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -102,6 +102,18 @@ function evaluateExtraTelegramBatteryAlerts(level, charging) {
   if ((crossed50Down || crossed50Up) && settings.tgAlertBattery50 !== false) {
     const chTxt = charging ? '🔌 Charging' : '⚠️ Unplugged';
     fireWithCooldown('lastBatt50AlertAt', 900000, `🔋 Nana's tablet battery is at ${level}% (${chTxt})`);
+  }
+
+  if (charging === true && settings.tgAlertPluggedDrainEnabled !== false) {
+    const pluggedThresh = Math.max(0, Number(settings.lowPowerPluggedThresholdPct ?? 40) || 0);
+    const alertLevel = pluggedThresh > 0 ? pluggedThresh : 40;
+    if (prevLvl > alertLevel && level <= alertLevel) {
+      fireWithCooldown(
+        'lastPluggedDrainAlertAt',
+        4 * 60 * 60 * 1000,
+        `⚠️🔋 Nana's tablet is plugged in, but battery has dropped to ${level}%${pluggedThresh > 0 ? ' — automatic Battery Saver is now ON' : ''}. The charger or cable may need checking.`
+      );
+    }
   }
 }
 
@@ -339,6 +351,7 @@ onValue(refs.alerts, snap => {
 });
 hooks.onSettingsChanged.push(() => {
   if (role === 'nana') {
+    syncUnpluggedBannerAndVoice(cachedBatteryLevel, cachedIsCharging);
     evaluateNanaBatteryChatAlerts();
   } else {
     updateFamilyPresenceBanner();
@@ -377,7 +390,10 @@ if (role === 'nana') {
   };
 
   updateTopOrientationBanner(true);
-  setInterval(() => updateTopOrientationBanner(false), 10000);
+  setInterval(() => {
+    if ($('night-dimmer')?.style.display === 'flex') return;
+    updateTopOrientationBanner(false);
+  }, 10000);
 }
 
 function attachStaffHoldHandler(btn) {
@@ -941,8 +957,26 @@ function syncUnpluggedBannerAndVoice(level, isCharging) {
         if (state.screensaverPowerReductionPct !== prevReduction && state.isPhotoScreensaverActive) {
           hooks.updateScreensaverBrightness?.();
         }
+        const prevPluggedLp = !!state.pluggedLowPowerActive;
+        const pluggedThresh = Math.max(0, Number(settings.lowPowerPluggedThresholdPct ?? 40) || 0);
+        if (pluggedThresh > 0) {
+          if (level <= pluggedThresh) state.pluggedLowPowerActive = true;
+          else if (level >= Math.min(95, pluggedThresh + 10)) state.pluggedLowPowerActive = false;
+        } else {
+          state.pluggedLowPowerActive = false;
+        }
+        if (!prevPluggedLp && state.pluggedLowPowerActive) {
+          hooks.stopPhotoScreensaver?.('plugged_low_power');
+          if ($('night-dimmer')?.style.display === 'flex') {
+            NanaCore.applyScreenBrightness?.(5, true);
+          } else {
+            const isDim = document.body.classList.contains('screen-dimmed');
+            NanaCore.applyScreenBrightness?.(isDim ? 5 : Number(settings.lowPowerMaxBrightness ?? 50), isDim);
+          }
+        }
       }
     } else {
+      state.pluggedLowPowerActive = false;
       pluggedPeakBatteryLevel = null;
       try { localStorage.removeItem('nana_plugged_peak_batt'); } catch (_) {}
       state.isBatteryDecreasingWhilePlugged = false;
@@ -953,7 +987,7 @@ function syncUnpluggedBannerAndVoice(level, isCharging) {
       }
     }
     prevObservedCharging = isCharging;
-    if (prevCharging !== true && isCharging === true) {
+    if (prevCharging !== true && isCharging === true && !state.pluggedLowPowerActive) {
       if (document.body.classList.contains('screen-dimmed') && !state.isPhotoScreensaverActive) {
         hooks.tryStartPhotoScreensaver?.();
       } else if (!state.isPhotoScreensaverActive) {
@@ -1020,6 +1054,34 @@ function refreshCachedBatteryValues() {
   }
 }
 
+let lastBattSampleLevel = null;
+let lastBattSampleCharging = null;
+let lastBattSampleMs = 0;
+
+function recordBatteryDiagSampleIfNeeded(level, charging) {
+  if (role !== 'nana' || NanaCore.isTelemetryPaused?.() || !prevPresenceReady || !state.settingsLoaded) return;
+  if (typeof level !== 'number' || Number.isNaN(level) || typeof charging !== 'boolean') return;
+  const now = Date.now();
+  const changed = lastBattSampleLevel === null ||
+    Math.abs(level - lastBattSampleLevel) >= 1 ||
+    charging !== lastBattSampleCharging ||
+    (now - lastBattSampleMs >= 15 * 60 * 1000);
+  if (!changed) return;
+
+  let ctxScr = 'home';
+  if ($('night-dimmer')?.style.display === 'flex') ctxScr = 'night';
+  else if (state.isPhotoScreensaverActive) ctxScr = 'photo_frame';
+  else if (document.body.classList.contains('screen-dimmed')) ctxScr = 'dimmed';
+  else ctxScr = getNanaCurrentScreenState();
+
+  const bri = Math.round(Number(state.currentBrightnessPct ?? 85));
+  const lp = NanaCore.isLowPowerMode() ? 1 : 0;
+  logDiagEvent('batt', 'sample', `${level}% ${charging ? 'plugged' : 'unplugged'} bri=${bri}% ctx=${ctxScr} lp=${lp}`);
+  lastBattSampleLevel = level;
+  lastBattSampleCharging = charging;
+  lastBattSampleMs = now;
+}
+
 // Initialize Chromium's native navigator.getBattery() for instant hardware events & real readings
 if (role === 'nana' && navigator.getBattery) {
   navigator.getBattery().then(bm => {
@@ -1028,6 +1090,7 @@ if (role === 'nana' && navigator.getBattery) {
       refreshCachedBatteryValues();
       syncUnpluggedBannerAndVoice(cachedBatteryLevel, cachedIsCharging);
       evaluateNanaBatteryChatAlerts();
+      recordBatteryDiagSampleIfNeeded(cachedBatteryLevel, cachedIsCharging);
       if (!prevPresenceReady || NanaCore.isTelemetryPaused?.()) return;
       update(refs.presence, {
         online: true,
@@ -1047,6 +1110,7 @@ export function readTabletBatteryStatus() {
   refreshCachedBatteryValues();
   syncUnpluggedBannerAndVoice(cachedBatteryLevel, cachedIsCharging);
   evaluateNanaBatteryChatAlerts();
+  recordBatteryDiagSampleIfNeeded(cachedBatteryLevel, cachedIsCharging);
   return { batteryLevel: cachedBatteryLevel, isCharging: cachedIsCharging };
 }
 if (role === 'nana') readTabletBatteryStatus();
@@ -1164,14 +1228,19 @@ export function recordTouchActivity(customActivity = null) {
 }
 NanaCore.recordTouchActivity = recordTouchActivity;
 
+function isTabletIdleOrDimmed() {
+  return (!state.currentState || state.currentState === 'idle') &&
+    (document.body.classList.contains('screen-dimmed') || $('night-dimmer')?.style.display === 'flex');
+}
+
 let lastHeartbeatWriteMs = 0;
 function recordBackgroundHeartbeat(force = false) {
   if (role !== 'nana' || NanaCore.isTelemetryPaused?.()) return;
   const { batteryLevel, isCharging } = readTabletBatteryStatus();
   if (!prevPresenceReady) return;
   const now = Date.now();
-  // In Low Power Mode write every ~40s (well under the 75s offline threshold) instead of every 20s
-  const minHeartbeatGapMs = NanaCore.isLowPowerMode() ? 38000 : 18000;
+  // In Low Power Mode or dimmed/Night Mode write every ~42s (well under the 75s offline threshold) instead of every 18s
+  const minHeartbeatGapMs = (NanaCore.isLowPowerMode() || isTabletIdleOrDimmed()) ? 42000 : 18000;
   if (!force && (now - lastHeartbeatWriteMs < minHeartbeatGapMs)) return;
   lastHeartbeatWriteMs = now;
 
@@ -1403,7 +1472,7 @@ if (role === 'nana') {
   let screenTickCount = 0;
   setInterval(() => {
     screenTickCount++;
-    if (NanaCore.isLowPowerMode() && screenTickCount % 3 !== 0) return;
+    if ((NanaCore.isLowPowerMode() || isTabletIdleOrDimmed()) && screenTickCount % 3 !== 0) return;
     broadcastNanaCurrentScreen();
   }, 10000);
 }
@@ -2792,6 +2861,18 @@ function build48hDiagnosticReport() {
   const screenSummary = Object.entries(screenCounts).sort((a, b) => b[1] - a[1]).map(([s, c]) => `${s}=${c}`).join(', ');
   if (screenSummary) lines.push(`  Screens visited: ${screenSummary}`);
 
+  const batt = analyzeBatteryDiagSamples(diagEntries);
+  lines.push(``, `--- 48h Battery & Charging Analysis ---`);
+  if (batt.sampleCount >= 1) {
+    const rateTxt = batt.ratePerHr != null ? `${batt.ratePerHr >= 0 ? '+' : ''}${batt.ratePerHr.toFixed(1)}%/hr` : 'n/a';
+    const recTxt = batt.recentRatePerHr != null ? ` (last 2h: ${batt.recentRatePerHr >= 0 ? '+' : ''}${batt.recentRatePerHr.toFixed(1)}%/hr)` : '';
+    lines.push(`  Samples: ${batt.sampleCount} | Range: ${batt.minLvl}%–${batt.maxLvl}% | Span: ${batt.spanHours.toFixed(1)}h | Rate: ${rateTxt}${recTxt}`);
+    if (batt.ctxSummaryText) lines.push(`  By activity (plugged): ${batt.ctxSummaryText}`);
+  } else {
+    lines.push(`  Samples: 0 (no battery history recorded yet)`);
+  }
+  lines.push(`  Likely cause: ${batt.diagnosis}`);
+
   // Struggle signals
   const struggleEntries = diagEntries.filter(([, v]) => v.cat === 'struggle');
   const struggleCounts = {};
@@ -3008,16 +3089,165 @@ function renderRyan48hDiagCard() {
   `;
 }
 
+function analyzeBatteryDiagSamples(diagEntries) {
+  const samples = (diagEntries || [])
+    .filter(([, v]) => v && v.cat === 'batt')
+    .map(([, v]) => {
+      const m = String(v.det || '').match(/^(\d+)%\s+(plugged|unplugged)(?:\s+bri=(\d+)%)?(?:\s+ctx=([^\s]+))?(?:\s+lp=(\d))?/i);
+      if (!m) return null;
+      return {
+        ts: Number(v.ts || 0),
+        level: Number(m[1]),
+        charging: m[2].toLowerCase() === 'plugged',
+        bri: m[3] != null ? Number(m[3]) : null,
+        ctx: m[4] || 'home',
+        lp: m[5] === '1'
+      };
+    })
+    .filter(s => s && s.ts > 0 && Number.isFinite(s.level))
+    .sort((a, b) => a.ts - b.ts);
+
+  if (!samples.length) {
+    return {
+      sampleCount: 0,
+      minLvl: null,
+      maxLvl: null,
+      spanHours: 0,
+      netDelta: 0,
+      ratePerHr: null,
+      recentRatePerHr: null,
+      ctxSummaryText: '',
+      diagnosis: 'Collecting battery history — check back after 30–60 mins.'
+    };
+  }
+
+  const first = samples[0];
+  const latest = samples[samples.length - 1];
+  const spanHours = Math.max(0, (latest.ts - first.ts) / 3600000);
+  const netDelta = latest.level - first.level;
+  const minLvl = Math.min(...samples.map(s => s.level));
+  const maxLvl = Math.max(...samples.map(s => s.level));
+  const ratePerHr = spanHours >= 0.25 ? (netDelta / spanHours) : null;
+
+  // Recent 2h rate
+  const twoHrsAgo = latest.ts - 2 * 3600000;
+  const recent = samples.filter(s => s.ts >= twoHrsAgo);
+  let recentRatePerHr = null;
+  if (recent.length >= 2) {
+    const rSpan = (recent[recent.length - 1].ts - recent[0].ts) / 3600000;
+    if (rSpan >= 0.25) recentRatePerHr = (recent[recent.length - 1].level - recent[0].level) / rSpan;
+  }
+
+  // Per-activity breakdown while plugged in (skip gaps > 2h)
+  const ctxStats = {};
+  let suddenBigDrop = false;
+  let pluggedHours = 0;
+  let pluggedDelta = 0;
+  for (let i = 1; i < samples.length; i++) {
+    const prev = samples[i - 1];
+    const cur = samples[i];
+    const dtHrs = (cur.ts - prev.ts) / 3600000;
+    if (dtHrs <= 0 || dtHrs > 2) continue;
+    const dLvl = cur.level - prev.level;
+    if (dtHrs <= 0.25 && dLvl <= -8) suddenBigDrop = true;
+    if (prev.charging && cur.charging) {
+      pluggedHours += dtHrs;
+      pluggedDelta += dLvl;
+      const key = prev.ctx || 'home';
+      if (!ctxStats[key]) ctxStats[key] = { hrs: 0, delta: 0 };
+      ctxStats[key].hrs += dtHrs;
+      ctxStats[key].delta += dLvl;
+    }
+  }
+
+  const labelForCtx = (k) => {
+    if (k === 'video_playing') return 'Video';
+    if (k === 'photo_frame') return 'Photo Frame';
+    if (k === 'dimmed') return 'Dimmed';
+    if (k === 'night') return 'Night';
+    if (k === 'call') return 'Call';
+    if (k === 'patience') return 'Patience';
+    if (k === 'radio') return 'Radio';
+    if (k === 'chat' || k === 'chat_typing') return 'Chat';
+    return 'Home';
+  };
+  const ctxParts = Object.entries(ctxStats)
+    .filter(([, st]) => st.hrs >= 0.1)
+    .sort((a, b) => b[1].hrs - a[1].hrs)
+    .slice(0, 4)
+    .map(([k, st]) => {
+      const r = st.delta / st.hrs;
+      return `${labelForCtx(k)}: ${r >= 0 ? '+' : ''}${r.toFixed(1)}%/hr`;
+    });
+  const ctxSummaryText = ctxParts.join(' • ');
+
+  const rateOfGroup = (keys) => {
+    let hrs = 0, delta = 0;
+    keys.forEach(k => {
+      if (ctxStats[k]) { hrs += ctxStats[k].hrs; delta += ctxStats[k].delta; }
+    });
+    return hrs >= 0.25 ? (delta / hrs) : null;
+  };
+  const activeRate = rateOfGroup(['video_playing', 'call', 'photo_frame']);
+  const idleRate = rateOfGroup(['night', 'dimmed']);
+  const overallPluggedRate = pluggedHours >= 0.25 ? (pluggedDelta / pluggedHours) : ratePerHr;
+
+  let diagnosis = 'Battery looks steady while plugged in.';
+  if (samples.length < 2 || spanHours < 0.25) {
+    diagnosis = 'Collecting battery history — check back after 30–60 mins.';
+  } else if (suddenBigDrop) {
+    diagnosis = 'Sudden big drop detected — battery health may be wearing out.';
+  } else if (latest.charging && pluggedHours >= 4 && minLvl >= 45 && maxLvl <= 65 && (maxLvl - minLvl) <= 3) {
+    diagnosis = 'Holding flat around ~50–60% while plugged in — likely Lenovo Battery Protection Mode.';
+  } else if (activeRate !== null && activeRate < -1.5 && (idleRate === null || idleRate >= -0.5)) {
+    diagnosis = 'Drops mainly during video, calls, or bright screens — likely a weak charger/cable.';
+  } else if (idleRate !== null && idleRate < -1.0) {
+    diagnosis = 'Draining even while dimmed/idle — check cable, wall plug, or charging port.';
+  } else if (overallPluggedRate !== null && overallPluggedRate < -0.5) {
+    diagnosis = 'Slowly losing charge while plugged in — try a stronger wall charger or shorter USB cable.';
+  }
+
+  return { sampleCount: samples.length, minLvl, maxLvl, spanHours, netDelta, ratePerHr, recentRatePerHr, ctxSummaryText, diagnosis };
+}
+
+function renderRyanBatteryDiagCard() {
+  if (role !== 'family' || !isAdminFamilyMember) return;
+  const mount = $('ryan-battery-diag-mount');
+  if (!mount) return;
+  const p = state.presenceSnap || {};
+  const diagEntries = getFiltered48hEntries(state.diagLogSnap);
+  const batt = analyzeBatteryDiagSamples(diagEntries);
+  const curBattTxt = p.batteryLevel != null ? `${p.batteryLevel}% (${p.isCharging ? '🔌 Plugged in' : '⚠️ Unplugged'})` : 'Unknown';
+  const saverTxt = p.lowPowerMode ? '⚡ ON' : 'Off';
+  const rateTxt = batt.ratePerHr != null ? `${batt.ratePerHr >= 0 ? '+' : ''}${batt.ratePerHr.toFixed(1)}%/hr` : 'Collecting…';
+  const rangeTxt = batt.minLvl != null ? `${batt.minLvl}% – ${batt.maxLvl}%` : '—';
+
+  mount.innerHTML = `
+    <div class="settings-card">
+      <div class="settings-label"><span>🔋 48-Hour Battery Drain Tracker</span><span style="font-size:0.86rem;color:#38bdf8;">${esc(curBattTxt)}</span></div>
+      <div class="settings-sub" style="margin-bottom:6px;">
+        Battery Saver: <b>${saverTxt}</b> • 48h range: <b>${rangeTxt}</b> • Rate: <b>${rateTxt}</b> (${batt.sampleCount} readings)
+      </div>
+      ${batt.ctxSummaryText ? `<div class="settings-sub" style="margin-bottom:6px;">By activity: ${esc(batt.ctxSummaryText)}</div>` : ''}
+      <div style="font-size:0.88rem;font-weight:800;color:#fef08a;background:rgba(15,23,42,0.85);border:1.5px solid #475569;border-radius:10px;padding:8px 10px;">
+        Likely cause: ${esc(batt.diagnosis)}
+      </div>
+    </div>
+  `;
+}
+
 if (role === 'family') {
   onValue(refs.presence, snap => {
     state.presenceSnap = snap.val() || {};
     updateFamilyPresenceBanner();
     evaluateFamilyBatteryChatAlerts();
+    if (isAdminFamilyMember) renderRyanBatteryDiagCard();
   });
   if (isAdminFamilyMember) {
     hooks.onSettingsChanged.push(renderRyanControlsInsights);
     hooks.onSettingsChanged.push(renderRyanUxFrictionAndHelper);
     hooks.onSettingsChanged.push(renderRyan48hDiagCard);
+    hooks.onSettingsChanged.push(renderRyanBatteryDiagCard);
     onValue(refs.dailyUsage, snap => {
       state.dailyUsageSnap = snap.val() || {};
       renderRyanControlsInsights();
@@ -3037,6 +3267,7 @@ if (role === 'family') {
       state.diagLogSnap = snap.val() || {};
       pruneOldDiagEntriesIfNeeded(state.diagLogSnap);
       renderRyan48hDiagCard();
+      renderRyanBatteryDiagCard();
     });
   }
   setInterval(() => {

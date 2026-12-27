@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.39";
+} from "./nana-core.js?v=2.9.40";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -335,6 +335,8 @@ const fmtDelay = (sec) => {
           <div class="settings-sub" style="margin-bottom:6px;">Lowers brightness, dims sooner, reduces background updates, and skips Radio/Video prompts (Unread Family Chat prompts stay active).</div>
           <div class="settings-sub" style="margin-bottom:4px;">Activation Mode:</div>
           <div class="opt-row" style="margin-bottom:8px;">${optBtns('lowPowerModeSetting', [['auto','🔋 Auto (Unplugged)'],['on','⚡ Force ON'],['off','🔌 Off']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">🔌 Auto Battery Saver If Dropping While Plugged In (kicks in at or below):</div>
+          <div class="opt-row" style="margin-bottom:8px;">${optBtns('lowPowerPluggedThresholdPct', [[0,'Off'],[30,'30%'],[40,'40%'],[50,'50%']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">Video Playback in Low Power Mode:</div>
           <div class="opt-row" style="margin-bottom:8px;">${optBtns('lowPowerBlockVideo', [[true,'🚫 Block Videos'],[false,'🎬 Allow Videos']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">Max Awake Brightness in Low Power Mode:</div>
@@ -342,6 +344,7 @@ const fmtDelay = (sec) => {
           <div class="settings-sub" style="margin-bottom:4px;">Dim Screen After Inactivity in Low Power Mode:</div>
           <div class="opt-row">${optBtns('lowPowerDimDelaySec', [[20,'20s'],[30,'30s'],[45,'45s'],[60,'1m']])}</div>
         </div>
+        <div id="ryan-battery-diag-mount"></div>
       </div>
     </details>
 
@@ -364,6 +367,7 @@ const fmtDelay = (sec) => {
             <button type="button" class="opt-btn" data-skey="tgAlertUnplugged" data-sval="true" onclick="toggleSetting('tgAlertUnplugged')">⚠️ Unplugged</button>
             <button type="button" class="opt-btn" data-skey="tgAlertPluggedIn" data-sval="true" onclick="toggleSetting('tgAlertPluggedIn')">🔌 Plugged Back In</button>
             <button type="button" class="opt-btn" data-skey="tgAlertBattery50" data-sval="true" onclick="toggleSetting('tgAlertBattery50')">🔋 Battery at 50%</button>
+            <button type="button" class="opt-btn" data-skey="tgAlertPluggedDrainEnabled" data-sval="true" onclick="toggleSetting('tgAlertPluggedDrainEnabled')">📉 Plugged-In Drain</button>
             <button type="button" class="opt-btn" data-skey="tgAlertReturnAfterIdleEnabled" data-sval="true" onclick="toggleSetting('tgAlertReturnAfterIdleEnabled')">👋 Back After Idle</button>
           </div>
           <div class="settings-sub" style="margin-bottom:4px;">👋 "Back After Idle" — alert family only after not using tablet for:</div>
@@ -534,6 +538,7 @@ export function applyScreenBrightness(targetPercent, dimmed = false) {
     effectiveTarget = dimmed ? Math.min(effectiveTarget, 5) : Math.min(effectiveTarget, lpMaxAwake);
   }
   const pct = inCallOrRinging ? 100 : Math.max(5, Math.min(100, effectiveTarget));
+  state.currentBrightnessPct = pct;
 
   document.body.classList.toggle('screen-dimmed', isScreenDimmed);
   const overlay = $('brightness-overlay');
