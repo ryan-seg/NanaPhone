@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.38";
+} from "./nana-core.js?v=2.9.39";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -73,20 +73,48 @@ const fmtDelay = (sec) => {
   const radioTimeSlots = [9, 9.5, 10, 10.5, 11, 11.5, 13, 13.5, 14, 14.5, 15, 15.5, 16, 16.5, 19, 19.5];
   const videoTimeSlots = [11, 11.5, 14, 14.5, 16, 16.5, 17, 17.5, 18, 18.5, 19, 19.5, 20, 20.5];
 
+  let activeControlsTab = 'calls';
+
+  window.applyControlsTabVisibility = () => {
+    const filterEl = $('controls-filter-input');
+    const hasQuery = !!(filterEl && String(filterEl.value || '').trim());
+    document.querySelectorAll('.controls-cat-btn').forEach(btn => {
+      btn.classList.toggle('active', !hasQuery && btn.dataset.ctrlTabBtn === activeControlsTab);
+    });
+    if (hasQuery) return;
+    document.querySelectorAll('#shared-settings-cards details.controls-accordion, #family-settings-mount details.controls-accordion, #gear-settings-mount details.controls-accordion').forEach(acc => {
+      const tab = acc.dataset.ctrlTab || 'tools';
+      acc.style.display = (tab === activeControlsTab) ? '' : 'none';
+      acc.querySelectorAll('.settings-card').forEach(c => { c.style.display = ''; });
+    });
+  };
+
+  window.selectControlsTab = (tabName) => {
+    activeControlsTab = tabName || 'calls';
+    const filterEl = $('controls-filter-input');
+    if (filterEl && filterEl.value) filterEl.value = '';
+    window.applyControlsTabVisibility();
+    const visible = Array.from(document.querySelectorAll('#shared-settings-cards details.controls-accordion, #family-settings-mount details.controls-accordion, #gear-settings-mount details.controls-accordion'))
+      .filter(acc => acc.style.display !== 'none');
+    if (visible.length && !visible.some(acc => acc.open)) {
+      visible[0].open = true;
+    }
+  };
+
   window.toggleAllControlsSections = (expand) => {
     document.querySelectorAll('#shared-settings-cards details.controls-accordion, #family-settings-mount details.controls-accordion, #gear-settings-mount details.controls-accordion').forEach(d => {
-      d.open = !!expand;
+      if (d.style.display !== 'none') d.open = !!expand;
     });
   };
 
   window.filterControlsSections = (query) => {
     const q = String(query || '').trim().toLowerCase();
+    if (!q) {
+      window.applyControlsTabVisibility();
+      return;
+    }
+    document.querySelectorAll('.controls-cat-btn').forEach(btn => btn.classList.remove('active'));
     document.querySelectorAll('#shared-settings-cards details.controls-accordion, #family-settings-mount details.controls-accordion, #gear-settings-mount details.controls-accordion').forEach(acc => {
-      if (!q) {
-        acc.style.display = '';
-        acc.querySelectorAll('.settings-card').forEach(c => { c.style.display = ''; });
-        return;
-      }
       const sumMatch = (acc.querySelector('summary')?.textContent || '').toLowerCase().includes(q);
       let anyCardMatch = false;
       acc.querySelectorAll('.settings-card').forEach(c => {
@@ -106,17 +134,36 @@ const fmtDelay = (sec) => {
   };
 
   sc.innerHTML = `
-    <div class="controls-toolbar" style="flex-wrap:wrap;gap:6px;">
-      <input id="controls-filter-input" type="search" placeholder="🔍 Filter controls (e.g. brightness, test, battery, photo)..." oninput="filterControlsSections(this.value)" style="flex:1 1 220px;padding:7px 12px;border-radius:10px;border:1.5px solid #475569;background:#0f172a;color:#fff;font-size:0.9rem;user-select:text;-webkit-user-select:text;">
-      <button type="button" class="opt-btn" style="flex:0;padding:6px 12px;font-size:0.82rem;" onclick="toggleAllControlsSections(true)">➕ Expand All</button>
-      <button type="button" class="opt-btn" style="flex:0;padding:6px 12px;font-size:0.82rem;" onclick="toggleAllControlsSections(false)">➖ Collapse All</button>
+    <div class="controls-toolbar">
+      <input id="controls-filter-input" type="search" placeholder="🔍 Search all controls..." oninput="filterControlsSections(this.value)" style="flex:1 1 180px;min-width:0;padding:8px 12px;border-radius:10px;border:1.5px solid #475569;background:#0f172a;color:#fff;font-size:0.9rem;user-select:text;-webkit-user-select:text;">
+      <div class="controls-toolbar-actions">
+        <button type="button" class="opt-btn controls-action-btn" onclick="toggleAllControlsSections(true)">➕ Expand All</button>
+        <button type="button" class="opt-btn controls-action-btn" onclick="toggleAllControlsSections(false)">➖ Collapse All</button>
+      </div>
     </div>
 
-    <details class="controls-accordion" open>
-      <summary><span>📞 Calling &amp; Family Grid</span><span class="controls-acc-meta calling-status-lbl"></span></summary>
+    <div class="controls-cat-tabs" role="tablist" aria-label="Controls sections">
+      <button type="button" class="controls-cat-btn active" data-ctrl-tab-btn="calls" onclick="selectControlsTab('calls')">📞 Calls &amp; Sound</button>
+      <button type="button" class="controls-cat-btn" data-ctrl-tab-btn="chat" onclick="selectControlsTab('chat')">💬 Chat &amp; Voice</button>
+      <button type="button" class="controls-cat-btn" data-ctrl-tab-btn="screen" onclick="selectControlsTab('screen')">🔆 Screen &amp; Calm</button>
+      <button type="button" class="controls-cat-btn" data-ctrl-tab-btn="power" onclick="selectControlsTab('power')">🔋 Power &amp; Alerts</button>
+      <button type="button" class="controls-cat-btn" data-ctrl-tab-btn="prompts" onclick="selectControlsTab('prompts')">📅 Prompts &amp; Games</button>
+      <button type="button" class="controls-cat-btn" data-ctrl-tab-btn="tools" onclick="selectControlsTab('tools')">🛠️ Tools &amp; Logs</button>
+    </div>
+
+    <details class="controls-accordion" data-ctrl-tab="calls" open>
+      <summary><span>📞 Calling &amp; Call Audio Clarity</span><span class="controls-acc-meta calling-status-lbl"></span></summary>
       <div class="controls-acc-body">
         <div class="settings-card">
-          <div class="settings-label"><span>📞 Video Calling on Nana's Tablet</span><span class="calling-status-lbl" style="font-size:0.95rem;"></span></div>
+          <div class="settings-label"><span>🎙️ Call Audio Clarity (TV / Radio Background)</span></div>
+          <div class="settings-sub" style="margin-bottom:6px;">Helps family hear Nana clearly when a TV or radio is on in the room.</div>
+          <div class="settings-sub" style="margin-bottom:4px;">Daily AI Noise Cancellation (safe fallback if tablet is busy):</div>
+          <div class="opt-row" style="margin-bottom:8px;">${optBtns('callNoiseCancellation', [[true,'✨ Daily AI Noise Cancel ON'],[false,'Off']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">Voice-Focused Sound Filter (on family callers' side):</div>
+          <div class="opt-row">${optBtns('callVoiceFilter', [[true,'🎙️ Voice-Focused Filter ON'],[false,'Off']])}</div>
+        </div>
+        <div class="settings-card">
+          <div class="settings-label"><span>📞 Video Calling on Nana's Tablet</span><span class="calling-status-lbl" style="font-size:0.9rem;"></span></div>
           <div class="opt-row" style="margin-bottom:6px;">
             <button class="opt-btn calling-off-btn" onclick="setCallingEnabled(false)">📵 Turn OFF (hide)</button>
             <button class="opt-btn calling-on-btn" onclick="setCallingEnabled(true)">✅ Turn ON</button>
@@ -133,57 +180,11 @@ const fmtDelay = (sec) => {
       </div>
     </details>
 
-    <details class="controls-accordion">
-      <summary><span>🧪 Testing &amp; Maintenance</span><span class="controls-acc-meta lbl-telemetry-pause-summary">Live</span></summary>
-      <div class="controls-acc-body">
-        <div class="settings-card">
-          <div class="settings-label"><span>⏸️ Pause Nana Status Updates (Test Mode)</span><span class="lbl-telemetry-pause-summary" style="font-size:0.9rem;">Live</span></div>
-          <div class="settings-sub" style="margin-bottom:8px;">Freezes Nana's "Last Touched", online status &amp; daily stats <b>before</b> you touch the tablet. Automatically resumes when the timer ends or when you tap Resume.</div>
-          <div class="opt-row" style="margin-bottom:6px;">
-            <button type="button" class="opt-btn" onclick="setRemoteTelemetryPause(30)">⏸️ 30m</button>
-            <button type="button" class="opt-btn" onclick="setRemoteTelemetryPause(60)">⏸️ 1h</button>
-            <button type="button" class="opt-btn" onclick="setRemoteTelemetryPause(120)">⏸️ 2h</button>
-            <button type="button" class="opt-btn" onclick="setRemoteTelemetryPause(240)">⏸️ 4h</button>
-          </div>
-          <button type="button" id="btn-resume-telemetry-remote" class="opt-btn" style="width:100%;display:none;background:#16a34a;border-color:#86efac;color:#fff;" onclick="setRemoteTelemetryPause(0)">▶️ Resume Status Updates Now</button>
-        </div>
-        <div class="settings-card">
-          <div class="settings-label"><span>🔄 Refresh Tablet &amp; Family Browsers</span></div>
-          <div class="settings-sub" style="margin-bottom:6px;">Refresh Nana's tablet or prompt family members' browsers independently.</div>
-          <div class="opt-row">
-            <button class="opt-btn" id="remote-refresh-nana-btn" onclick="requestNanaReload()">🔄 Refresh Nana's Tablet</button>
-            <button class="opt-btn" id="remote-refresh-family-btn" onclick="requestFamilyReload()">📱 Prompt Family Update</button>
-          </div>
-        </div>
-        ${isAdminFamilyMember ? `<div class="settings-card">
-          <div class="settings-label"><span>📦 Push APK Update to Nana's Tablet</span><span id="lbl-apk-push-status" style="font-size:0.85rem;color:#38bdf8;"></span></div>
-          <div class="settings-sub" style="margin-bottom:6px;">Paste a direct <code>.apk</code> download link to download &amp; prompt install on Nana's tablet.</div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-            <input id="remote-apk-url-input" type="url" placeholder="https://.../nanaphone.apk" style="flex:1 1 220px;padding:8px 12px;border-radius:10px;border:1.5px solid #475569;background:#0f172a;color:#fff;font-size:0.9rem;user-select:text;-webkit-user-select:text;" />
-            <button type="button" class="opt-btn" id="remote-push-apk-btn" style="flex:0 0 auto;background:#059669;border-color:#6ee7b7;color:#fff;" onclick="pushApkUpdateToTablet()">📲 Push APK</button>
-          </div>
-        </div>` : ''}
-        <div class="settings-card" id="test-links-card">
-          <div class="settings-label"><span>🧪 Test Calls Without Nana</span></div>
-          <div class="settings-sub">Practice calls in a private sandbox without ringing Nana's tablet.</div>
-          <div class="opt-row">
-            <button class="opt-btn" onclick="copyTestLink('nana')">📋 Copy "Pretend Nana" link</button>
-            <button class="opt-btn" onclick="copyTestLink('family')">📋 Copy "Me" link</button>
-          </div>
-        </div>
-        <div class="settings-card">
-          <div class="settings-label"><span>🔧 Telegram Bot Sync &amp; Webhook</span><span id="lbl-sync-status" style="font-size:0.9rem;color:#38bdf8;"></span></div>
-          <button class="opt-btn" style="width:100%;background:#0284c7;border-color:#38bdf8;color:#fff;" onclick="forceWebhookAndMemberSync()">🔄 Flush Telegram Queue &amp; Sync Contacts Now</button>
-        </div>
-        <div id="ryan-48h-diag-mount"></div>
-      </div>
-    </details>
-
-    <details class="controls-accordion">
+    <details class="controls-accordion" data-ctrl-tab="calls">
       <summary><span>🔊 Volumes, Ringtone &amp; Auto-Answer</span><span class="controls-acc-meta lbl-vol-summary"></span></summary>
       <div class="controls-acc-body">
         <div class="settings-card">
-          <div class="settings-label"><span>🔊 Tablet Volumes</span><span class="lbl-vol-summary" style="color:#38bdf8;font-size:0.92rem;"></span></div>
+          <div class="settings-label"><span>🔊 Tablet Volumes</span><span class="lbl-vol-summary" style="color:#38bdf8;font-size:0.9rem;"></span></div>
           <div class="settings-sub" style="margin-bottom:4px;">📹 Video Call Voice Volume (On Nana's Tablet Speaker):</div>
           <div class="opt-row" style="margin-bottom:8px;">${optBtns('callVolume', [[30,'30%'],[50,'50%'],[70,'70%'],[85,'85%'],[100,'100%']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">🎻 Classic FM Radio Volume:</div>
@@ -205,15 +206,64 @@ const fmtDelay = (sec) => {
       </div>
     </details>
 
-    <details class="controls-accordion">
-      <summary><span>🔆 Display, Themes &amp; Night Mode</span><span class="controls-acc-meta lbl-bright-summary">85% ➔ 15%</span></summary>
+    <details class="controls-accordion" data-ctrl-tab="chat">
+      <summary><span>💬 Family Chat &amp; Voice Messages</span><span class="controls-acc-meta"></span></summary>
+      <div class="controls-acc-body">
+        <div class="settings-card">
+          <div class="settings-label"><span>💬 Family Notes Alert Bar &amp; Read Aloud</span></div>
+          <div class="opt-row" style="margin-bottom:6px;">
+            ${optBtns('showBulletinBar', [[true,'💬 Show Alert Bar'],[false,'🙈 Hide Alert Bar']])}
+            <button class="opt-btn" style="background:#0284c7;border-color:#fff;color:#fff;" onclick="dismissCurrentBulletinBar(true)">🧹 Mark All Read</button>
+          </div>
+          <div class="opt-row">${optBtns('showReadAloud', [[false,'🙈 Hide "Read Aloud"'],[true,'🔊 Show "Read Aloud"']])}</div>
+        </div>
+        <div class="settings-card">
+          <div class="settings-label"><span>🎙️ Voice Messages</span></div>
+          <div class="settings-sub" style="margin-bottom:4px;">Voice Messaging (Listen to Telegram voice notes &amp; let Nana speak replies):</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceMessagingEnabled', [[true,'🎙️ Voice Messaging ON'],[false,'🚫 Off (Text Only)']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">💬 Tapping Message Box on Nana's Tablet Opens:</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('nanaMessageEntryMode', [['choice','💬 Choice Screen'],['keyboard','⌨️ Keyboard'],['voice','🎙️ Voice Message']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">⏱️ Voice Recording Base Time:</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceMessageMaxSec', [[15,'15s'],[20,'20s'],[30,'30s'],[45,'45s'],[60,'60s']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">➕ Auto-Extend While Nana Is Still Talking (+15s automatically):</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceAutoExtendEnabled', [[true,'✅ Auto-Extend ON'],[false,'🚫 Off (Hard Stop at Base)']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">🛑 Hard Safety Limit (maximum recording length when Auto-Extend is ON):</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceHardCapSec', [[60,'1m'],[90,'1m 30s'],[120,'2m'],[180,'3m']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">🤫 Auto-Send Once Nana Stops Talking (silence timeout):</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceAutoSendSilenceSec', [[0,'Off (Tap Done)'],[3,'3s'],[4,'4s'],[5,'5s'],[6,'6s'],[8,'8s']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">🔇 Auto-Cancel If No Voice Heard (prevents silent messages):</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceNoSpeechCancelSec', [[0,'Off'],[10,'10s'],[15,'15s'],[20,'20s']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">🛡️ Mic Noise Suppression &amp; Echo Cancel (reduces TV/radio on voice notes):</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceNoiseSuppression', [[true,'🛡️ ON (Reduces TV/Radio)'],[false,'🎤 Off (Raw Mic)']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">📺 TV / Radio Background Guard (voice detector sensitivity &amp; anti-runaway):</div>
+          <div class="opt-row">${optBtns('voiceTvGuardMode', [['off','🔓 Off (Simple)'],['normal','📺 Normal'],['strict','🛡️ Strict (Loud TV)']])}</div>
+        </div>
+      </div>
+    </details>
+
+    <details class="controls-accordion" data-ctrl-tab="chat">
+      <summary><span>⌨️ Keyboard &amp; Tap Guard</span><span class="controls-acc-meta lbl-kb-summary">QWERTY • 1m</span></summary>
+      <div class="controls-acc-body">
+        <div class="settings-card">
+          <div class="settings-label"><span>⌨️ Nana's Keyboard Layout &amp; Auto-Hide</span><span class="lbl-kb-summary" style="color:#38bdf8;font-size:0.9rem;">QWERTY • 1m</span></div>
+          <div class="opt-row" style="margin-bottom:8px;">${optBtns('keyboardLayout', [['qwerty','⌨️ QWERTY Layout'],['abcdef','🔤 ABCDEF Layout']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">Hide Keyboard After Inactivity:</div>
+          <div class="opt-row">${optBtns('keyboardTimeoutSec', [[30,'30s'],[60,'1m'],[120,'2m'],[180,'3m']])}</div>
+          <div class="settings-sub" style="margin:8px 0 4px 0;">🖐️ Same-Key Repeat Guard (ignores accidental double-taps on the same letter):</div>
+          <div class="opt-row">${optBtns('keyGuardMs', [[0,'Off'],[160,'Light (160ms)'],[350,'Normal'],[600,'Strong'],[900,'Max']])}</div>
+        </div>
+      </div>
+    </details>
+
+    <details class="controls-accordion" data-ctrl-tab="screen">
+      <summary><span>🎨 Theme, Brightness &amp; Night Mode</span><span class="controls-acc-meta lbl-bright-summary">85% ➔ 15%</span></summary>
       <div class="controls-acc-body">
         <div class="settings-card">
           <div class="settings-label"><span>🎨 High-Contrast Visibility Theme</span></div>
           <div class="opt-row">${optBtns('colorTheme', [['classic-dark','🌙 Classic Dark'],['yellow-black','👁️ Yellow on Black'],['white-black','🤍 White on Black'],['black-cream','☀️ Black on Cream']])}</div>
         </div>
         <div class="settings-card">
-          <div class="settings-label"><span>🔆 Screen Brightness &amp; Idle Dimming</span><span class="lbl-bright-summary" style="color:#38bdf8;font-size:0.95rem;">85% ➔ 15% (2m)</span></div>
+          <div class="settings-label"><span>🔆 Screen Brightness &amp; Idle Dimming</span><span class="lbl-bright-summary" style="color:#38bdf8;font-size:0.9rem;">85% ➔ 15% (2m)</span></div>
           <div class="settings-sub" style="margin-bottom:4px;">Normal (Awake) Brightness:</div>
           <div class="opt-row" style="margin-bottom:8px;">${optBtns('awakeBrightness', [[40,'40%'],[60,'60%'],[85,'85%'],[100,'100%']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">Dimmed Brightness Level (Idle on Home, Chat &amp; Radio):</div>
@@ -221,6 +271,23 @@ const fmtDelay = (sec) => {
           <div class="settings-sub" style="margin-bottom:4px;">Time Until Dimming Happens:</div>
           <div class="opt-row">${optBtns('dimDelaySec', [[30,'30s'],[60,'1m'],[120,'2m'],[300,'5m'],[600,'10m'],[0,'Never']])}</div>
         </div>
+        <div class="settings-card">
+          <div class="settings-label"><span>🌙 Do Not Disturb (Night Mode)</span><span class="lbl-night-window" style="color:#38bdf8;">21:00 – 08:00</span></div>
+          <div class="opt-row" style="margin-bottom:8px;">
+            ${optBtns('nightModeEnabled', [[true,'🌙 Night Mode ON'],[false,'☀️ Always Awake']])}
+            <button class="opt-btn" data-skey="nightBlockCalls" data-sval="true" onclick="toggleSetting('nightBlockCalls')">🔕 Block Night Rings</button>
+          </div>
+          <div class="settings-sub" style="margin-bottom:4px;">Evening Start Time:</div>
+          <div class="opt-row" style="margin-bottom:8px;">${optBtns('nightStartHour', [[20,'20:00'],[21,'21:00'],[22,'22:00'],[23,'23:00']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">Morning Wake Time:</div>
+          <div class="opt-row">${optBtns('nightEndHour', [[6,'06:00'],[7,'07:00'],[8,'08:00'],[9,'09:00']])}</div>
+        </div>
+      </div>
+    </details>
+
+    <details class="controls-accordion" data-ctrl-tab="screen">
+      <summary><span>🖼️ Photo Frame &amp; Evening Calm</span><span class="controls-acc-meta lbl-screensaver-summary">Plugged In Only</span></summary>
+      <div class="controls-acc-body">
         <div class="settings-card">
           <div class="settings-label"><span>🖼️ Family Photo Frame Screensaver</span><span class="lbl-screensaver-summary" style="color:#38bdf8;font-size:0.9rem;">Plugged In Only</span></div>
           <div class="settings-sub" style="margin-bottom:6px;">Cycles Family Chat photos and/or Google Photos Shared Albums with burn-in protection. Only runs when plugged in and battery is not dropping.</div>
@@ -257,22 +324,11 @@ const fmtDelay = (sec) => {
             <button type="button" class="opt-btn" data-skey="eveningCalmAlbumsBias" data-sval="true" onclick="toggleSetting('eveningCalmAlbumsBias')">📚 Favor Memory Albums</button>
           </div>
         </div>
-        <div class="settings-card">
-          <div class="settings-label"><span>🌙 Do Not Disturb (Night Mode)</span><span class="lbl-night-window" style="color:#38bdf8;">21:00 – 08:00</span></div>
-          <div class="opt-row" style="margin-bottom:8px;">
-            ${optBtns('nightModeEnabled', [[true,'🌙 Night Mode ON'],[false,'☀️ Always Awake']])}
-            <button class="opt-btn" data-skey="nightBlockCalls" data-sval="true" onclick="toggleSetting('nightBlockCalls')">🔕 Block Night Rings</button>
-          </div>
-          <div class="settings-sub" style="margin-bottom:4px;">Evening Start Time:</div>
-          <div class="opt-row" style="margin-bottom:8px;">${optBtns('nightStartHour', [[20,'20:00'],[21,'21:00'],[22,'22:00'],[23,'23:00']])}</div>
-          <div class="settings-sub" style="margin-bottom:4px;">Morning Wake Time:</div>
-          <div class="opt-row">${optBtns('nightEndHour', [[6,'06:00'],[7,'07:00'],[8,'08:00'],[9,'09:00']])}</div>
-        </div>
       </div>
     </details>
 
-    <details class="controls-accordion">
-      <summary><span>🔋 Low Power &amp; Battery Alerts</span><span class="controls-acc-meta lbl-lowpower-summary">Auto</span></summary>
+    <details class="controls-accordion" data-ctrl-tab="power">
+      <summary><span>⚡ Low Power Mode</span><span class="controls-acc-meta lbl-lowpower-summary">Auto</span></summary>
       <div class="controls-acc-body">
         <div class="settings-card">
           <div class="settings-label"><span>⚡ Nana's Low Power Mode Controls</span><span class="lbl-lowpower-summary" style="color:#38bdf8;font-size:0.9rem;">Auto</span></div>
@@ -286,8 +342,14 @@ const fmtDelay = (sec) => {
           <div class="settings-sub" style="margin-bottom:4px;">Dim Screen After Inactivity in Low Power Mode:</div>
           <div class="opt-row">${optBtns('lowPowerDimDelaySec', [[20,'20s'],[30,'30s'],[45,'45s'],[60,'1m']])}</div>
         </div>
+      </div>
+    </details>
+
+    <details class="controls-accordion" data-ctrl-tab="power">
+      <summary><span>🔋 Battery &amp; Telegram Status Alerts</span><span class="controls-acc-meta lbl-battery-summary"></span></summary>
+      <div class="controls-acc-body">
         <div class="settings-card">
-          <div class="settings-label"><span>🔋 Battery Unplugged Banner &amp; Voice Alerts</span><span class="lbl-battery-summary" style="color:#38bdf8;font-size:0.92rem;"></span></div>
+          <div class="settings-label"><span>🔋 Battery Unplugged Banner &amp; Voice Alerts</span><span class="lbl-battery-summary" style="color:#38bdf8;font-size:0.9rem;"></span></div>
           <div class="settings-sub lbl-battery-mute">Top banner always shows when unplugged. Voice alerts stay silent during Night Mode.</div>
           <div class="settings-sub" style="margin-bottom:4px;">🗣️ Speak Voice Alert When Unplugged At or Below:</div>
           <div class="opt-row" style="margin-bottom:8px;">${optBtns('batteryVoiceThresholdPct', [[0,'Off'],[15,'15%'],[25,'25%'],[30,'30%'],[50,'50%'],[80,'80%'],[99,'Whenever Unplugged']])}</div>
@@ -318,47 +380,7 @@ const fmtDelay = (sec) => {
       </div>
     </details>
 
-    <details class="controls-accordion">
-      <summary><span>💬 Family Chat, Voice &amp; Keyboard</span><span class="controls-acc-meta lbl-kb-summary">QWERTY • 1m</span></summary>
-      <div class="controls-acc-body">
-        <div class="settings-card">
-          <div class="settings-label"><span>💬 Family Notes Alert Bar, Voice &amp; Read Aloud</span></div>
-          <div class="opt-row" style="margin-bottom:6px;">
-            ${optBtns('showBulletinBar', [[true,'💬 Show Alert Bar'],[false,'🙈 Hide Alert Bar']])}
-            <button class="opt-btn" style="background:#0284c7;border-color:#fff;color:#fff;" onclick="dismissCurrentBulletinBar(true)">🧹 Mark All Read</button>
-          </div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('showReadAloud', [[false,'🙈 Hide "Read Aloud"'],[true,'🔊 Show "Read Aloud"']])}</div>
-          <div class="settings-sub" style="margin-bottom:4px;">🎙️ Voice Messaging (Listen to Telegram voice notes &amp; let Nana speak replies):</div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceMessagingEnabled', [[true,'🎙️ Voice Messaging ON'],[false,'🚫 Off (Text Only)']])}</div>
-          <div class="settings-sub" style="margin-bottom:4px;">💬 Tapping Message Box on Nana's Tablet Opens:</div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('nanaMessageEntryMode', [['choice','💬 Choice Screen'],['keyboard','⌨️ Keyboard'],['voice','🎙️ Voice Message']])}</div>
-          <div class="settings-sub" style="margin-bottom:4px;">⏱️ Voice Recording Base Time:</div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceMessageMaxSec', [[15,'15s'],[20,'20s'],[30,'30s'],[45,'45s'],[60,'60s']])}</div>
-          <div class="settings-sub" style="margin-bottom:4px;">➕ Auto-Extend While Nana Is Still Talking (+15s automatically):</div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceAutoExtendEnabled', [[true,'✅ Auto-Extend ON'],[false,'🚫 Off (Hard Stop at Base)']])}</div>
-          <div class="settings-sub" style="margin-bottom:4px;">🛑 Hard Safety Limit (maximum recording length when Auto-Extend is ON):</div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceHardCapSec', [[60,'1m'],[90,'1m 30s'],[120,'2m'],[180,'3m']])}</div>
-          <div class="settings-sub" style="margin-bottom:4px;">🤫 Auto-Send Once Nana Stops Talking (silence timeout):</div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceAutoSendSilenceSec', [[0,'Off (Tap Done)'],[3,'3s'],[4,'4s'],[5,'5s'],[6,'6s'],[8,'8s']])}</div>
-          <div class="settings-sub" style="margin-bottom:4px;">🔇 Auto-Cancel If No Voice Heard (prevents silent messages):</div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceNoSpeechCancelSec', [[0,'Off'],[10,'10s'],[15,'15s'],[20,'20s']])}</div>
-          <div class="settings-sub" style="margin-bottom:4px;">🛡️ Mic Noise Suppression &amp; Echo Cancel (turn Off if Nana's voice sounds clipped):</div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceNoiseSuppression', [[true,'🛡️ ON (Reduces TV/Radio)'],[false,'🎤 Off (Raw Mic)']])}</div>
-          <div class="settings-sub" style="margin-bottom:4px;">📺 TV / Radio Background Guard (voice detector sensitivity &amp; anti-runaway):</div>
-          <div class="opt-row">${optBtns('voiceTvGuardMode', [['off','🔓 Off (Simple)'],['normal','📺 Normal'],['strict','🛡️ Strict (Loud TV)']])}</div>
-        </div>
-        <div class="settings-card">
-          <div class="settings-label"><span>⌨️ Nana's Keyboard Layout &amp; Auto-Hide</span><span class="lbl-kb-summary" style="color:#38bdf8;font-size:0.95rem;">QWERTY • 1m</span></div>
-          <div class="opt-row" style="margin-bottom:8px;">${optBtns('keyboardLayout', [['qwerty','⌨️ QWERTY Layout'],['abcdef','🔤 ABCDEF Layout']])}</div>
-          <div class="settings-sub" style="margin-bottom:4px;">Hide Keyboard After Inactivity:</div>
-          <div class="opt-row">${optBtns('keyboardTimeoutSec', [[30,'30s'],[60,'1m'],[120,'2m'],[180,'3m']])}</div>
-          <div class="settings-sub" style="margin:8px 0 4px 0;">🖐️ Same-Key Repeat Guard (ignores accidental double-taps on the same letter):</div>
-          <div class="opt-row">${optBtns('keyGuardMs', [[0,'Off'],[160,'Light (160ms)'],[350,'Normal'],[600,'Strong'],[900,'Max']])}</div>
-        </div>
-      </div>
-    </details>
-
-    <details class="controls-accordion">
+    <details class="controls-accordion" data-ctrl-tab="prompts">
       <summary><span>💚 Today's Calls &amp; Scheduled Prompts</span><span class="controls-acc-meta" id="lbl-periodic-summary">Active</span></summary>
       <div class="controls-acc-body">
         <div class="settings-card">
@@ -381,6 +403,12 @@ const fmtDelay = (sec) => {
           <div class="settings-sub" style="margin-bottom:4px;">🗣️ Pop-Up Question &amp; Prompt Voice:</div>
           <div class="opt-row">${optBtns('speakQuestions', [[true,'🔊 Read Prompts Aloud'],[false,'🔇 Silent Pop-Ups Only']], 'setGlobalQuestionSpeak')}</div>
         </div>
+      </div>
+    </details>
+
+    <details class="controls-accordion" data-ctrl-tab="prompts">
+      <summary><span>⭐ Guided Star &amp; 🕷️ Patience</span><span class="controls-acc-meta lbl-star-summary">ON • Normal</span></summary>
+      <div class="controls-acc-body">
         <div class="settings-card">
           <div class="settings-label"><span>⭐ Guided Navigation Star (Pop-Up Demo)</span><span class="lbl-star-summary" style="color:#4ade80;font-size:0.9rem;">ON • Normal</span></div>
           <div class="settings-sub" style="margin-bottom:6px;">When Nana taps YES on an action pop-up, a glowing star glides from YES to the button(s) to show her how to navigate there herself, enlarging with sparkles on each click.</div>
@@ -428,7 +456,54 @@ const fmtDelay = (sec) => {
         </div>
       </div>
     </details>
+
+    <details class="controls-accordion" data-ctrl-tab="tools">
+      <summary><span>🧪 Testing, Refresh &amp; APK Updates</span><span class="controls-acc-meta lbl-telemetry-pause-summary">Live</span></summary>
+      <div class="controls-acc-body">
+        <div class="settings-card">
+          <div class="settings-label"><span>⏸️ Pause Nana Status Updates (Test Mode)</span><span class="lbl-telemetry-pause-summary" style="font-size:0.9rem;">Live</span></div>
+          <div class="settings-sub" style="margin-bottom:8px;">Freezes Nana's "Last Touched", online status &amp; daily stats <b>before</b> you touch the tablet. Automatically resumes when the timer ends or when you tap Resume.</div>
+          <div class="opt-row" style="margin-bottom:6px;">
+            <button type="button" class="opt-btn" onclick="setRemoteTelemetryPause(30)">⏸️ 30m</button>
+            <button type="button" class="opt-btn" onclick="setRemoteTelemetryPause(60)">⏸️ 1h</button>
+            <button type="button" class="opt-btn" onclick="setRemoteTelemetryPause(120)">⏸️ 2h</button>
+            <button type="button" class="opt-btn" onclick="setRemoteTelemetryPause(240)">⏸️ 4h</button>
+          </div>
+          <button type="button" id="btn-resume-telemetry-remote" class="opt-btn" style="width:100%;display:none;background:#16a34a;border-color:#86efac;color:#fff;" onclick="setRemoteTelemetryPause(0)">▶️ Resume Status Updates Now</button>
+        </div>
+        <div class="settings-card">
+          <div class="settings-label"><span>🔄 Refresh Tablet &amp; Family Browsers</span></div>
+          <div class="settings-sub" style="margin-bottom:6px;">Refresh Nana's tablet or prompt family members' browsers independently.</div>
+          <div class="opt-row">
+            <button class="opt-btn" id="remote-refresh-nana-btn" onclick="requestNanaReload()">🔄 Refresh Nana's Tablet</button>
+            <button class="opt-btn" id="remote-refresh-family-btn" onclick="requestFamilyReload()">📱 Prompt Family Update</button>
+          </div>
+        </div>
+        ${isAdminFamilyMember ? `<div class="settings-card">
+          <div class="settings-label"><span>📦 Push APK Update to Nana's Tablet</span><span id="lbl-apk-push-status" style="font-size:0.85rem;color:#38bdf8;"></span></div>
+          <div class="settings-sub" style="margin-bottom:6px;">Paste a direct <code>.apk</code> download link to download &amp; prompt install on Nana's tablet.</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <input id="remote-apk-url-input" type="url" placeholder="https://.../nanaphone.apk" style="flex:1 1 180px;min-width:0;padding:8px 12px;border-radius:10px;border:1.5px solid #475569;background:#0f172a;color:#fff;font-size:0.9rem;user-select:text;-webkit-user-select:text;" />
+            <button type="button" class="opt-btn controls-action-btn" id="remote-push-apk-btn" style="background:#059669;border-color:#6ee7b7;color:#fff;" onclick="pushApkUpdateToTablet()">📲 Push APK</button>
+          </div>
+        </div>` : ''}
+        <div class="settings-card" id="test-links-card">
+          <div class="settings-label"><span>🧪 Test Calls Without Nana</span></div>
+          <div class="settings-sub">Practice calls in a private sandbox without ringing Nana's tablet.</div>
+          <div class="opt-row">
+            <button class="opt-btn" onclick="copyTestLink('nana')">📋 Copy "Pretend Nana" link</button>
+            <button class="opt-btn" onclick="copyTestLink('family')">📋 Copy "Me" link</button>
+          </div>
+        </div>
+        <div class="settings-card">
+          <div class="settings-label"><span>🔧 Telegram Bot Sync &amp; Webhook</span><span id="lbl-sync-status" style="font-size:0.9rem;color:#38bdf8;"></span></div>
+          <button class="opt-btn" style="width:100%;background:#0284c7;border-color:#38bdf8;color:#fff;" onclick="forceWebhookAndMemberSync()">🔄 Flush Telegram Queue &amp; Sync Contacts Now</button>
+        </div>
+        <div id="ryan-48h-diag-mount"></div>
+      </div>
+    </details>
   `;
+  window.applyControlsTabVisibility();
 })();
 
 // --- 2. BRIGHTNESS, NIGHT MODE & CLOCK ---
