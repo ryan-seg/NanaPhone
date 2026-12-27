@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.39";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.39";
+} from "./nana-core.js?v=2.9.40";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.40";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -1977,7 +1977,8 @@ if (role === 'family') {
   let clockTickCount = 0;
   setInterval(() => {
     clockTickCount++;
-    if (NanaCore.isLowPowerMode() && clockTickCount % 3 !== 0) return;
+    const isDimmedIdle = document.body.classList.contains('screen-dimmed') && $('night-dimmer')?.style.display !== 'flex';
+    if ((NanaCore.isLowPowerMode() || isDimmedIdle) && clockTickCount % 3 !== 0) return;
     updateClock();
   }, 10000);
   updateClock();
