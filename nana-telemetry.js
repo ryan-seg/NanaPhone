@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.36";
+} from "./nana-core.js?v=2.9.37";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -2344,7 +2344,7 @@ function buildUxFrictionReviewReport(entries) {
     `=== NanaPhone UX Friction Review Report ===`,
     `Generated: ${nowStr} | Portal Version: v${CONFIG.appVersion}`,
     `Tablet Status: ${p.online ? 'Online' : 'Offline'} | Screen: ${p.currentScreen || 'Unknown'} | Battery: ${p.batteryLevel != null ? `${p.batteryLevel}% (${p.isCharging ? 'Charging' : 'Unplugged'})` : 'Unknown'} | LowPower: ${p.lowPowerMode ? 'ON' : 'OFF'}`,
-    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 4}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
+    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 6}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
     ``
   ];
 
@@ -2444,8 +2444,8 @@ window.downloadUxFrictionReport = (format = 'txt') => {
           nanaMessageEntryMode: settings.nanaMessageEntryMode || 'choice',
           keyboardLayout: settings.keyboardLayout || 'qwerty',
           keyboardTimeoutSec: settings.keyboardTimeoutSec ?? 60,
-          keyGuardMs: settings.keyGuardMs ?? 350,
-          voiceAutoSendSilenceSec: settings.voiceAutoSendSilenceSec ?? 5,
+          keyGuardMs: settings.keyGuardMs ?? 160,
+          voiceAutoSendSilenceSec: settings.voiceAutoSendSilenceSec ?? 6,
           voiceNoSpeechCancelSec: settings.voiceNoSpeechCancelSec ?? 15,
           voiceTvGuardMode: settings.voiceTvGuardMode || 'normal',
           voiceNoiseSuppression: settings.voiceNoiseSuppression !== false
@@ -2762,7 +2762,7 @@ function build48hDiagnosticReport() {
     `=== NanaPhone 48-Hour Tablet Diagnostic & Usage Report ===`,
     `Generated: ${nowStr} | Portal Version: v${CONFIG.appVersion}`,
     `Tablet Status: ${p.online ? 'Online' : 'Offline'} | Screen: ${p.currentScreen || 'Unknown'} | Battery: ${p.batteryLevel != null ? `${p.batteryLevel}% (${p.isCharging ? 'Charging' : 'Unplugged'})` : 'Unknown'} | LowPower: ${p.lowPowerMode ? 'ON' : 'OFF'}`,
-    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 4}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
+    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 6}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
     ``,
     `--- 48h Usage Summary ---`,
     `  Calls: ${callOut} outgoing, ${callAns} answered, ${callMiss} missed${callEnds.length ? ` (avg ${avgCallSec}s)` : ''}`,

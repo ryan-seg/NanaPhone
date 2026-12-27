@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.36";
+} from "./nana-core.js?v=2.9.37";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -1853,6 +1853,8 @@ let activeRecChunks = [];
 let recTimerInterval = null;
 let recCallWatchInterval = null;
 let recVadInterval = null;
+let recGuardTimeout = null;
+let recTailStopTimeout = null;
 let recMicSource = null;
 let recMicFilter = null;
 let recMicAnalyser = null;
@@ -1863,15 +1865,25 @@ let recLastSpeechAtMs = 0;
 let recNoSpeechStartMs = 0;
 let recTotalSpeechMs = 0;
 let recPeakVoiceRms = 0;
+let recRmsSum = 0;
+let recRmsCount = 0;
+let recLastNoiseFloor = 0;
+let recLastSpeechThreshold = 0;
+let recLastHoldThreshold = 0;
+let recLastTvNoise = false;
+let recActiveSilenceSec = 6;
+let recActiveTvGuardMode = 'normal';
 let recLastHeardUiMs = 0;
 let recVadAvailable = false;
 let recManualDone = false;
+let recStopping = false;
+let recStopReason = 'unknown';
 let recCancelled = false;
 
-// Was enough real speech heard to send? Short replies ("Yes", "Love you") are only ~200-300ms of
-// detected speech, so a clearly-voiced peak needs just 200ms; quieter/borderline sound still needs 500ms.
-const VOICE_MIN_PEAK_RMS = 0.022;
-const VOICE_CLEAR_PEAK_RMS = 0.035;
+// Was enough real speech heard to send? Tuned for raw mic (agc=false, ns=false) so soft speech
+// is never rejected. Short replies ("Yes", "Love you") are only ~200-300ms of detected speech.
+const VOICE_MIN_PEAK_RMS = 0.012;
+const VOICE_CLEAR_PEAK_RMS = 0.022;
 function heardEnoughSpeechToSend() {
   if (recPeakVoiceRms < VOICE_MIN_PEAK_RMS) return false;
   const minSpeechMs = recPeakVoiceRms >= VOICE_CLEAR_PEAK_RMS ? 200 : 500;
@@ -2180,9 +2192,13 @@ function stopRecStreams() {
   clearInterval(recTimerInterval);
   clearInterval(recCallWatchInterval);
   clearInterval(recVadInterval);
+  clearTimeout(recGuardTimeout);
+  clearTimeout(recTailStopTimeout);
   recTimerInterval = null;
   recCallWatchInterval = null;
   recVadInterval = null;
+  recGuardTimeout = null;
+  recTailStopTimeout = null;
   if (recMicSource) {
     try { recMicSource.disconnect(); } catch (_) {}
     recMicSource = null;
@@ -2201,11 +2217,34 @@ function stopRecStreams() {
   }
 }
 
+function requestStopActiveRecorder(recorder, reason, tailMs = 0) {
+  if (recStopping || !recorder || recorder.state !== 'recording') return;
+  recStopping = true;
+  recStopReason = reason || 'unknown';
+  clearInterval(recVadInterval);
+  clearInterval(recTimerInterval);
+  recVadInterval = null;
+  recTimerInterval = null;
+  const finishStop = () => {
+    recTailStopTimeout = null;
+    if (!recorder || recorder.state !== 'recording') return;
+    try { recorder.requestData(); } catch (_) {}
+    try { recorder.stop(); } catch (_) { cancelNanaVoiceRecording(true); }
+  };
+  if (tailMs > 0) {
+    clearTimeout(recTailStopTimeout);
+    recTailStopTimeout = setTimeout(finishStop, tailMs);
+  } else {
+    finishStop();
+  }
+}
+
 let isAcquiringMic = false;
 let recSessionId = 0;
 
 function cancelNanaVoiceRecording(silent = false) {
   recCancelled = true;
+  recStopping = false;
   recSessionId++;
   isAcquiringMic = false;
   if (activeRecorder && activeRecorder.state !== 'inactive') {
@@ -2318,11 +2357,11 @@ function ensureVoiceRecordOverlay() {
     }
     recManualDone = true;
     if (activeRecorder && activeRecorder.state === 'recording') {
-      try { activeRecorder.stop(); } catch (_) { cancelNanaVoiceRecording(true); }
+      requestStopActiveRecorder(activeRecorder, 'manual_done', 250);
     } else {
       cancelNanaVoiceRecording(true);
     }
-  }, { instant: true });
+  }, { instant: false, maxMovePx: 32 });
   NanaCore.bindFeatherTap($('nana-rec-more-btn'), () => {
     recDeadlineMs += 15000;
     if (recDeadlineMs > recHardDeadlineMs) recHardDeadlineMs = recDeadlineMs;
@@ -2408,8 +2447,16 @@ window.startNanaVoiceRecording = async () => {
   activeRecChunks = [];
   recCancelled = false;
   recManualDone = false;
+  recStopping = false;
+  recStopReason = 'unknown';
   recTotalSpeechMs = 0;
   recPeakVoiceRms = 0;
+  recRmsSum = 0;
+  recRmsCount = 0;
+  recLastNoiseFloor = 0;
+  recLastSpeechThreshold = 0;
+  recLastHoldThreshold = 0;
+  recLastTvNoise = false;
   recLastHeardUiMs = 0;
   recVadAvailable = false;
 
@@ -2430,7 +2477,7 @@ window.startNanaVoiceRecording = async () => {
   }
   activeRecorder = recorder;
 
-  const baseSec = Math.max(10, Number(settings.voiceMessageMaxSec) || 30);
+  const baseSec = Math.max(10, Number(settings.voiceMessageMaxSec) || 45);
   const autoExtendEnabled = settings.voiceAutoExtendEnabled !== false;
   const hardCapSec = autoExtendEnabled
     ? Math.max(baseSec, Number(settings.voiceHardCapSec) || 120)
@@ -2438,6 +2485,7 @@ window.startNanaVoiceRecording = async () => {
   const noSpeechCancelSec = Math.max(0, Number(settings.voiceNoSpeechCancelSec ?? 15) || 0);
   const noSpeechCancelMs = noSpeechCancelSec * 1000;
   const tvGuardMode = String(settings.voiceTvGuardMode || 'normal').toLowerCase();
+  recActiveTvGuardMode = tvGuardMode;
 
   const ov = ensureVoiceRecordOverlay();
   ov.style.display = 'flex';
@@ -2468,7 +2516,7 @@ window.startNanaVoiceRecording = async () => {
 
   playVoiceChime();
   await new Promise(r => setTimeout(r, 450));
-  if (recCancelled || !activeRecStream || activeRecorder !== recorder) {
+  if (mySession !== recSessionId || recCancelled || !activeRecStream || activeRecorder !== recorder) {
     if (activeRecorder === recorder) activeRecorder = null;
     ov.style.display = 'none';
     stopRecStreams();
@@ -2478,7 +2526,10 @@ window.startNanaVoiceRecording = async () => {
   recStartedAtMs = Date.now();
   recDeadlineMs = recStartedAtMs + baseSec * 1000;
   recHardDeadlineMs = recStartedAtMs + hardCapSec * 1000;
-  setTimeout(() => {
+  clearTimeout(recGuardTimeout);
+  recGuardTimeout = setTimeout(() => {
+    recGuardTimeout = null;
+    if (mySession !== recSessionId || recCancelled) return;
     if (doneBtn) doneBtn.disabled = false;
     if (cancelBtn) cancelBtn.disabled = false;
   }, VOICE_REC_GUARD_MS);
@@ -2488,6 +2539,14 @@ window.startNanaVoiceRecording = async () => {
   };
 
   recorder.onstop = async () => {
+    const chunks = activeRecChunks.slice();
+    activeRecChunks = [];
+    const avgRms = recRmsCount > 0 ? Number((recRmsSum / recRmsCount).toFixed(4)) : 0;
+    const peakRms = Number(recPeakVoiceRms.toFixed(4));
+    const thr = Number(recLastSpeechThreshold.toFixed(4));
+    const floor = Number(recLastNoiseFloor.toFixed(4));
+    const stopReason = recStopReason || (recManualDone ? 'manual_done' : 'unknown');
+    recStopping = false;
     stopRecStreams();
     if (activeRecorder === recorder) activeRecorder = null;
     ov.style.display = 'none';
@@ -2496,8 +2555,7 @@ window.startNanaVoiceRecording = async () => {
     const rawElapsedSec = (Date.now() - recStartedAtMs) / 1000;
     const elapsedSec = Math.round(rawElapsedSec);
     const mimeType = recorder?.mimeType || chosenMime || 'audio/webm';
-    const blob = new Blob(activeRecChunks, { type: mimeType });
-    activeRecChunks = [];
+    const blob = new Blob(chunks, { type: mimeType });
 
     // Block empty/silent voice notes even if Done was tapped manually
     const noSpeechDetected = recVadAvailable && !heardEnoughSpeechToSend();
@@ -2505,7 +2563,11 @@ window.startNanaVoiceRecording = async () => {
       NanaCore.logUxFriction?.('voice_friction', noSpeechDetected ? 'Blocked silent voice recording' : 'Blocked too-short voice recording', {
         elapsedSec: Number(rawElapsedSec.toFixed(1)),
         speechMs: Math.round(recTotalSpeechMs),
-        peakRms: Number(recPeakVoiceRms.toFixed(3)),
+        peakRms,
+        avgRms,
+        threshold: thr,
+        noiseFloor: floor,
+        stopReason,
         manualDone: !!recManualDone
       });
       if ($('tg-send-status')) {
@@ -2585,7 +2647,12 @@ window.startNanaVoiceRecording = async () => {
           }
           if (role === 'nana') {
             NanaCore.markDiagMeaningfulAction?.();
-            NanaCore.logDiagEvent?.('chat', 'voice_sent', `${uploadDurationSec || 0}s voice note`, { dur: Number(uploadDurationSec || 0) });
+            NanaCore.logDiagEvent?.(
+              'chat',
+              'voice_sent',
+              `${uploadDurationSec || 0}s voice note [reason=${stopReason} sil=${recActiveSilenceSec}s peak=${peakRms} avg=${avgRms} thr=${thr} floor=${floor} tv=${recActiveTvGuardMode}${recLastTvNoise ? ':cont' : ''}]`,
+              { dur: Number(uploadDurationSec || 0) }
+            );
           }
         } finally {
           clearTimeout(timeoutId);
@@ -2645,9 +2712,10 @@ window.startNanaVoiceRecording = async () => {
   }
 
   const autoStatusEl = $('nana-rec-auto-status');
-  const defaultSilenceSec = NanaCore.VOICE_DEFAULT_SILENCE_SEC ?? 4;
+  const defaultSilenceSec = NanaCore.VOICE_DEFAULT_SILENCE_SEC ?? 6;
   const autoSilenceSec = Math.max(0, Number(settings.voiceAutoSendSilenceSec ?? defaultSilenceSec) || 0);
   const autoSilenceMs = autoSilenceSec * 1000;
+  recActiveSilenceSec = autoSilenceSec;
   recLastSpeechAtMs = Date.now();
   recNoSpeechStartMs = Date.now();
   let silencePhaseActive = false;
@@ -2689,13 +2757,13 @@ window.startNanaVoiceRecording = async () => {
 
       recVadAvailable = true;
       const vadBuf = new Uint8Array(recMicAnalyser.fftSize);
-      const recentRms = [];
+      const quietRmsWindow = [];
+      const activeWindow = [];
+      let activeWindowSum = 0;
       let speechStreak = 0;
-      let noiseFloor = 0.01;
+      let noiseFloor = 0.008;
       let calSamples = 0;
-      let totalFrames = 0;
-      let activeFrames = 0;
-      const floorCap = tvGuardMode === 'off' ? 0.035 : 0.16;
+      const floorCap = tvGuardMode === 'off' ? 0.030 : (tvGuardMode === 'strict' ? 0.070 : 0.045);
 
       recVadInterval = setInterval(() => {
         if (!recMicAnalyser || recorder?.state !== 'recording') return;
@@ -2706,53 +2774,68 @@ window.startNanaVoiceRecording = async () => {
           sumSq += d * d;
         }
         const rms = Math.sqrt(sumSq / vadBuf.length);
+        recRmsSum += rms;
+        recRmsCount++;
         const now = Date.now();
         const elapsedMs = now - recStartedAtMs;
 
         const calTarget = tvGuardMode === 'off' ? 5 : 8;
         if (calSamples < calTarget) {
-          noiseFloor = Math.min(floorCap, calSamples === 0 ? rms : (noiseFloor * 0.7 + rms * 0.3));
+          noiseFloor = Math.min(floorCap, calSamples === 0 ? rms : (rms < noiseFloor ? rms : (noiseFloor * 0.85 + rms * 0.15)));
           calSamples++;
-        }
-
-        if (tvGuardMode !== 'off') {
-          recentRms.push(rms);
-          if (recentRms.length > 30) recentRms.shift();
-          if (recentRms.length >= 10) {
-            const sorted = recentRms.slice().sort((a, b) => a - b);
-            const p20 = sorted[Math.floor(sorted.length * 0.2)];
-            noiseFloor = Math.min(floorCap, noiseFloor * 0.94 + p20 * 0.06);
-          }
         }
 
         let speechThreshold;
         if (tvGuardMode === 'off') {
-          speechThreshold = Math.max(0.018, Math.min(0.075, noiseFloor * 2.4));
+          speechThreshold = Math.max(0.010, Math.min(0.055, noiseFloor * 2.0 + 0.004));
         } else if (tvGuardMode === 'strict') {
-          speechThreshold = Math.max(0.022, Math.min(0.26, noiseFloor * 2.8 + 0.015));
+          speechThreshold = Math.max(0.018, Math.min(0.140, noiseFloor * 2.2 + 0.012));
         } else {
-          speechThreshold = Math.max(0.016, Math.min(0.22, noiseFloor * 2.2 + 0.010));
+          speechThreshold = Math.max(0.010, Math.min(0.080, noiseFloor * 1.8 + 0.006));
         }
+        const holdThreshold = Math.max(0.007, speechThreshold * 0.65);
+        const activeThreshold = hasSpoken ? holdThreshold : speechThreshold;
 
-        if (rms < speechThreshold) {
+        recLastNoiseFloor = noiseFloor;
+        recLastSpeechThreshold = speechThreshold;
+        recLastHoldThreshold = holdThreshold;
+
+        // Only adapt noiseFloor from non-speech frames so continuous talking never raises the floor onto Nana's own voice
+        if (rms < activeThreshold) {
+          if (tvGuardMode !== 'off') {
+            quietRmsWindow.push(rms);
+            if (quietRmsWindow.length > 60) quietRmsWindow.shift();
+            if (quietRmsWindow.length >= 8) {
+              const sorted = quietRmsWindow.slice().sort((a, b) => a - b);
+              const p15 = sorted[Math.floor(sorted.length * 0.15)];
+              noiseFloor = Math.min(floorCap, noiseFloor * 0.94 + p15 * 0.06);
+            }
+          }
           noiseFloor = Math.min(floorCap, noiseFloor * 0.96 + rms * 0.04);
         }
 
         if (elapsedMs >= 500) {
-          totalFrames++;
-          if (rms >= speechThreshold) activeFrames++;
-          const dutyCycle = totalFrames >= 40 ? (activeFrames / totalFrames) : 0;
-          continuousTvNoise = (tvGuardMode === 'normal' && dutyCycle > 0.92) ||
-                              (tvGuardMode === 'strict' && dutyCycle > 0.82);
+          const isAct = rms >= speechThreshold ? 1 : 0;
+          activeWindow.push(isAct);
+          activeWindowSum += isAct;
+          if (activeWindow.length > 100) {
+            activeWindowSum -= activeWindow.shift();
+          }
+          const dutyCycle = activeWindow.length >= 60 ? (activeWindowSum / activeWindow.length) : 0;
+          continuousTvNoise = noiseFloor >= 0.030 && (
+            (tvGuardMode === 'normal' && dutyCycle > 0.96) ||
+            (tvGuardMode === 'strict' && dutyCycle > 0.90)
+          );
+          recLastTvNoise = continuousTvNoise;
         }
 
         // Ignore first 450ms so the start chime never triggers speech detection
-        if (elapsedMs >= 450 && rms >= speechThreshold) {
+        if (elapsedMs >= 450 && rms >= activeThreshold) {
           if (rms > recPeakVoiceRms) recPeakVoiceRms = rms;
           speechStreak++;
           if (hasSpoken || speechStreak >= 2) {
             if (silencePhaseActive) {
-              console.debug('[NanaVoice] silence reset (speech resumed)', { elapsedMs, rms: Number(rms.toFixed(3)) });
+              console.debug('[NanaVoice] silence reset (speech resumed)', { elapsedMs, rms: Number(rms.toFixed(3)), thr: Number(activeThreshold.toFixed(3)) });
               silencePhaseActive = false;
             }
             hasSpoken = true;
@@ -2836,9 +2919,9 @@ window.startNanaVoiceRecording = async () => {
             }
           }
           if (silentForMs >= autoSilenceMs && recorder?.state === 'recording') {
-            console.debug('[NanaVoice] silence auto-send triggered', { silentForMs, autoSilenceSec, totalSpeechMs: Math.round(recTotalSpeechMs) });
-            NanaCore.logDiagEvent?.('media', 'voice_silence_send', `auto-send after ${autoSilenceSec}s silence`, { dur: Math.round(recTotalSpeechMs / 1000) });
-            try { recorder.stop(); } catch (_) { cancelNanaVoiceRecording(true); }
+            console.debug('[NanaVoice] silence auto-send triggered', { silentForMs, autoSilenceSec, totalSpeechMs: Math.round(recTotalSpeechMs), thr: Number(recLastSpeechThreshold.toFixed(4)), floor: Number(recLastNoiseFloor.toFixed(4)) });
+            NanaCore.logDiagEvent?.('media', 'voice_silence_send', `auto-send after ${autoSilenceSec}s silence (thr=${recLastSpeechThreshold.toFixed(4)} floor=${recLastNoiseFloor.toFixed(4)})`, { dur: Math.round(recTotalSpeechMs / 1000) });
+            requestStopActiveRecorder(recorder, 'silence_timeout', 0);
           }
         } else if (hasSpoken && hlEl) {
           hlEl.textContent = 'Listening…';
@@ -2859,8 +2942,9 @@ window.startNanaVoiceRecording = async () => {
     const hardRemMs = Math.max(0, recHardDeadlineMs - now);
 
     // Smart auto-extend: if Nana is still talking near the deadline, add +15s up to hard cap
+    const extendRecencyMs = Math.max(4000, autoSilenceMs);
     if (autoExtendEnabled && hasSpoken && !continuousTvNoise && remMs <= 5000 &&
-        (now - recLastSpeechAtMs) < 2500 && recDeadlineMs < recHardDeadlineMs) {
+        (now - recLastSpeechAtMs) < extendRecencyMs && recDeadlineMs < recHardDeadlineMs) {
       recDeadlineMs = Math.min(recHardDeadlineMs, recDeadlineMs + 15000);
       remMs = Math.max(0, recDeadlineMs - now);
     }
@@ -2890,7 +2974,8 @@ window.startNanaVoiceRecording = async () => {
       const inPauseGrace = autoExtendEnabled && hasSpoken && !continuousTvNoise &&
                            (now - recLastSpeechAtMs) < 1200 && (now - recHardDeadlineMs) < 5000;
       if (!inPauseGrace) {
-        try { recorder.stop(); } catch (_) { cancelNanaVoiceRecording(true); }
+        const stopReason = now >= recHardDeadlineMs ? 'hard_cap' : 'base_deadline';
+        requestStopActiveRecorder(recorder, stopReason, 0);
       }
     }
   }, 250);
