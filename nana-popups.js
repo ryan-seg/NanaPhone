@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast } from "./nana-core.js?v=2.9.45";
+import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast, runTransaction } from "./nana-core.js?v=2.9.46";
 
 const {
   SERVICE_TOKEN, PORTAL_NODE_ID, GOOGLE_SCRIPT_URL,
@@ -176,7 +176,7 @@ async function evaluateScheduledPopupsOnNana() {
     showNanaQuestionPopup();
     await expireQuestionIfNeeded(activeQuestionData);
   }
-  // A message that arrived overnight is read out once the morning comes
+  // Shows scheduled messages when they fall due, and reads out overnight ones once the morning comes
   const waitingMsg = getPendingImportantMessage();
   if (waitingMsg && waitingMsg.key !== lastAnnouncedImportantKey) showNanaQuestionPopup();
   if (!settings.periodicPopupsEnabled || NanaCore.isCurrentlyInNightWindow?.()) return;
@@ -669,10 +669,13 @@ let lastAnnouncedImportantKey = (() => {
 const listImportantMessages = () => Object.entries(importantMessages)
   .map(([key, v]) => ({ key, ...(v || {}) }))
   .filter(m => m.text)
-  .sort((a, b) => (a.sentAt || 0) - (b.sentAt || 0));
+  .sort((a, b) => (a.showAt || a.sentAt || 0) - (b.showAt || b.sentAt || 0));
+
+const isStillScheduled = (m) => m.status === 'scheduled' && Number(m.showAt) > Date.now();
+const isWaitingForNana = (m) => m.status === 'pending' || (m.status === 'scheduled' && !isStillScheduled(m));
 
 function getPendingImportantMessage() {
-  return listImportantMessages().find(m => m.status === 'pending') || null;
+  return listImportantMessages().find(isWaitingForNana) || null;
 }
 
 function showImportantMessage(msg) {
@@ -711,7 +714,7 @@ window.acknowledgeImportantMessage = () => {
   importantAckAtMs = Date.now();
   state.lastActivityOrCallMs = importantAckAtMs;
   NanaCore.markDiagMeaningfulAction?.();
-  NanaCore.logDiagEvent?.('chat', 'important_read', `From ${msg.from || 'Family'}`, { dur: gapMs / 1000 });
+  NanaCore.logDiagEvent?.('chat', 'important_read', msg.private ? 'Private message' : `From ${msg.from || 'Family'}`, { dur: gapMs / 1000 });
   window.wakeScreenAndResetDimTimer?.();
   update(ref(db, `${basePath}/importantMessages/${msg.key}`), { status: 'read', readAt: importantAckAtMs }).catch(() => {});
   if (settings.speakQuestions) window.speakNote?.(`Thank you. ${msg.from || 'Your family'} will know you've read it.`);
@@ -723,20 +726,153 @@ window.sendImportantMessageToNana = () => {
   if (!text) return alert('Please type a message for Nana first.');
   const now = Date.now();
   push(refs.importantMessages, {
-    text, from: NanaCore.senderName || senderName || 'Family', fromId: activeFamilyMember.id, status: 'pending', sentAt: now
+    text, from: NanaCore.senderName || senderName || 'Family', fromId: activeFamilyMember.id, status: 'pending', sentAt: now,
+    private: $('fam-important-visibility').value === 'private'
   }).catch(() => alert('Sorry, that message could not be sent. Please try again.'));
   input.value = '';
   // Keep a month of finished messages
-  const old = listImportantMessages().filter(m => m.status !== 'pending' && (m.sentAt || 0) < now - 30 * 864e5);
+  const old = listImportantMessages().filter(m => ['read', 'removed'].includes(m.status) && (m.showAt || m.sentAt || 0) < now - 30 * 864e5);
   if (old.length) update(refs.importantMessages, Object.fromEntries(old.map(m => [m.key, null]))).catch(() => {});
 };
+
+// --- SCHEDULED IMPORTANT MESSAGES (family page) ---
+const isMyMessage = (m) => m.fromId === activeFamilyMember.id;
+const canSeeMessage = (m) => !m.private || isMyMessage(m);
+let editingScheduledKey = null;
+
+// datetime-local inputs work in this phone's own local time
+const toLocalInputValue = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+const formatScheduleTime = (ms, timeZone) => new Date(ms).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone });
+
+function nanaTimeNote(ms) {
+  const nanaTz = settings.tabletTimezone || 'Europe/London';
+  try {
+    const nanaTime = formatScheduleTime(ms, nanaTz);
+    return nanaTime === formatScheduleTime(ms) ? '' : `${nanaTime} for Nana`;
+  } catch (_) { return ''; }
+}
+
+window.updateScheduleTimeNote = () => {
+  const ms = new Date($('sched-msg-time').value).getTime();
+  const note = Number.isFinite(ms) ? nanaTimeNote(ms) : '';
+  $('sched-msg-tz-note').innerText = note ? `🌍 That's ${note}` : '';
+};
+
+function fillScheduleForm({ title, text = '', showAt, isPrivate = false, key = null, lockVisibility = false }) {
+  editingScheduledKey = key;
+  $('sched-msg-form-title').innerText = title;
+  $('sched-msg-text').value = text;
+  $('sched-msg-time').value = toLocalInputValue(showAt);
+  $('sched-msg-visibility').value = isPrivate ? 'private' : 'family';
+  $('sched-msg-visibility').disabled = lockVisibility;
+  $('sched-msg-save').innerText = key ? '💾 Save Changes' : '🕒 Schedule Message';
+  $('sched-msg-cancel').style.display = title.startsWith('➕') ? 'none' : '';
+  window.updateScheduleTimeNote();
+}
+
+window.resetScheduleForm = () => {
+  const nextHour = new Date();
+  nextHour.setHours(nextHour.getHours() + 1, 0, 0, 0);
+  if (nextHour.getTime() - Date.now() < 10 * 60000) nextHour.setHours(nextHour.getHours() + 1);
+  fillScheduleForm({ title: '➕ New Scheduled Message', showAt: nextHour.getTime() });
+};
+
+window.openScheduledMessages = () => {
+  window.resetScheduleForm();
+  // Carry over anything already typed in the main box
+  $('sched-msg-text').value = $('fam-important-input').value;
+  $('sched-msg-visibility').value = $('fam-important-visibility').value;
+  renderFamilyImportantMessages();
+  $('scheduled-msgs-modal').style.display = 'flex';
+  $('scheduled-msgs-modal').scrollTop = 0;
+};
+window.closeScheduledMessages = () => { $('scheduled-msgs-modal').style.display = 'none'; };
+
+// Changes only go through while the message is still waiting for its time, so one Nana has seen can't be altered
+async function changeScheduledMessage(key, change) {
+  let ok = false;
+  try {
+    const res = await runTransaction(ref(db, `${basePath}/importantMessages/${key}`), cur => {
+      ok = false;
+      if (!cur) return cur;
+      if (!isStillScheduled(cur)) return undefined;
+      ok = true;
+      return change(cur);
+    });
+    ok = ok && res.committed;
+  } catch (_) { ok = false; }
+  if (!ok) alert("That message couldn't be changed. It may already be on Nana's screen, or have been deleted.");
+  return ok;
+}
+
+window.saveScheduledMessage = async () => {
+  const text = $('sched-msg-text').value.trim();
+  const showAt = new Date($('sched-msg-time').value).getTime();
+  if (!text) return alert('Please type a message for Nana first.');
+  if (!Number.isFinite(showAt)) return alert('Please choose a date and time.');
+  if (showAt <= Date.now()) return alert('That time has already passed. Please choose a later one.');
+  const isPrivate = $('sched-msg-visibility').value === 'private';
+  if (editingScheduledKey) {
+    if (!await changeScheduledMessage(editingScheduledKey, cur => ({ ...cur, text, showAt, private: isPrivate }))) return;
+  } else {
+    push(refs.importantMessages, {
+      text, showAt, private: isPrivate, status: 'scheduled', sentAt: Date.now(),
+      from: NanaCore.senderName || senderName || 'Family', fromId: activeFamilyMember.id
+    }).catch(() => alert('Sorry, that message could not be scheduled. Please try again.'));
+    if ($('fam-important-input').value.trim() === text) $('fam-important-input').value = '';
+  }
+  window.resetScheduleForm();
+};
+
+function renderScheduledMessages(all) {
+  const box = $('sched-msg-list');
+  const upcoming = all.filter(isStillScheduled);
+  $('btn-open-scheduled').innerText = `🕒 Schedule Messages${upcoming.length ? ` (${upcoming.length} waiting)` : ''}`;
+  box.innerHTML = upcoming.length ? '' : '<div style="color:#94a3b8;font-size:0.9rem;padding:6px;">Nothing scheduled yet.</div>';
+  upcoming.forEach(m => {
+    const note = nanaTimeNote(m.showAt);
+    const canEdit = isMyMessage(m) || isAdminFamilyMember;
+    const row = document.createElement('div');
+    row.className = 'sched-msg-item';
+    row.innerHTML = `
+      <div class="sched-msg-when">🕒 ${esc(formatScheduleTime(m.showAt))}${note ? ` <small>(${esc(note)})</small>` : ''}</div>
+      <div class="fam-q-hist-text">"${esc(m.text)}"</div>
+      <div class="fam-q-hist-meta">👤 ${esc(m.from || 'Family')} • ${m.private ? '🔒 Just you and Nana' : '👪 Whole family can see'}</div>
+      <div class="sched-msg-actions">
+        ${canEdit ? '<button type="button" class="fam-q-mini-btn" data-act="edit">✏️ Edit</button>' : ''}
+        <button type="button" class="fam-q-mini-btn" data-act="copy">📄 Duplicate</button>
+        ${canEdit ? '<button type="button" class="fam-q-mini-btn" data-act="delete" style="background:#7f1d1d;border-color:#f87171;">🗑️ Delete</button>' : ''}
+      </div>`;
+    row.querySelectorAll('button').forEach(btn => {
+      btn.onclick = async () => {
+        if (btn.dataset.act === 'delete') {
+          if (!confirm(`Delete this scheduled message?\n\n"${m.text}"`)) return;
+          if (await changeScheduledMessage(m.key, () => null) && editingScheduledKey === m.key) window.resetScheduleForm();
+          return;
+        }
+        const editing = btn.dataset.act === 'edit';
+        // A copy starts at the same time on the following day
+        const nextDay = new Date(m.showAt);
+        nextDay.setDate(nextDay.getDate() + 1);
+        fillScheduleForm({
+          title: editing ? '✏️ Edit Scheduled Message' : '📄 Duplicate Message',
+          text: m.text, showAt: editing ? m.showAt : nextDay.getTime(), isPrivate: !!m.private,
+          key: editing ? m.key : null, lockVisibility: editing && !isMyMessage(m)
+        });
+        $('scheduled-msgs-modal').scrollTop = 0;
+      };
+    });
+    box.appendChild(row);
+  });
+}
 
 function renderFamilyImportantMessages() {
   const box = $('fam-important-list');
   const receipts = $('fam-important-receipts');
   if (!box || !receipts) return;
-  const all = listImportantMessages();
-  const mine = m => m.fromId === activeFamilyMember.id;
+  const visible = listImportantMessages().filter(canSeeMessage);
+  renderScheduledMessages(visible);
+  const all = visible.filter(m => !isStillScheduled(m));
   const save = (m, patch) => update(ref(db, `${basePath}/importantMessages/${m.key}`), patch).catch(() => {});
 
   box.innerHTML = all.length ? '' : '<div style="color:#94a3b8;font-size:0.84rem;padding:6px;">No important messages sent yet.</div>';
@@ -749,9 +885,9 @@ function renderFamilyImportantMessages() {
     row.innerHTML = `
       <div class="fam-q-hist-info">
         <div class="fam-q-hist-text">"${esc(m.text)}"</div>
-        <div class="fam-q-hist-meta">👤 ${esc(m.from || 'Family')} • ${formatQuestionTimestamp(m.sentAt)} • ${badge}</div>
+        <div class="fam-q-hist-meta">👤 ${esc(m.from || 'Family')} • ${formatQuestionTimestamp(m.showAt || m.sentAt)}${m.private ? ' • 🔒 Just you and Nana' : ''} • ${badge}</div>
       </div>
-      ${m.status === 'pending' && (mine(m) || isAdminFamilyMember) ? '<button type="button" class="fam-q-mini-btn" style="background:#7f1d1d;border-color:#f87171;padding:6px 10px;">✖ Remove</button>' : ''}
+      ${isWaitingForNana(m) && (isMyMessage(m) || isAdminFamilyMember) ? '<button type="button" class="fam-q-mini-btn" style="background:#7f1d1d;border-color:#f87171;padding:6px 10px;">✖ Remove</button>' : ''}
     `;
     const btn = row.querySelector('button');
     if (btn) btn.onclick = () => save(m, { status: 'removed', removedAt: Date.now() });
@@ -760,7 +896,7 @@ function renderFamilyImportantMessages() {
 
   // Read receipt: stays on the sender's own page, whichever tab is open, until they close it
   receipts.innerHTML = '';
-  all.filter(m => m.status === 'read' && mine(m) && !m.receiptSeenAt).forEach(m => {
+  all.filter(m => m.status === 'read' && isMyMessage(m) && !m.receiptSeenAt).forEach(m => {
     const card = document.createElement('div');
     card.className = 'fam-important-receipt';
     card.innerHTML = `<div><strong>✅ Nana has read your message</strong><div>"${esc(m.text)}"</div><small>She pressed Okay: ${formatQuestionTimestamp(m.readAt)}</small></div><button type="button" class="fam-q-mini-btn">Got it</button>`;
@@ -1033,7 +1169,8 @@ if (role === 'family') {
   }, 15000);
 }
 
-onValue(query(refs.importantMessages, limitToLast(30)), snap => {
+// Not limited to the newest: a message scheduled weeks ahead must never drop out of view
+onValue(refs.importantMessages, snap => {
   importantMessages = snap.val() || {};
   if (role === 'family') {
     renderFamilyImportantMessages();
@@ -1046,7 +1183,13 @@ onValue(query(refs.importantMessages, limitToLast(30)), snap => {
     }
   }
 });
-if (role === 'family') hooks.onFamilyMembersChanged.push(renderFamilyImportantMessages);
+if (role === 'family') {
+  hooks.onFamilyMembersChanged.push(renderFamilyImportantMessages);
+  // Move scheduled messages to "waiting for Nana" as their time arrives
+  setInterval(() => {
+    if (Object.values(importantMessages).some(m => m?.status === 'scheduled')) renderFamilyImportantMessages();
+  }, 20000);
+}
 
 onValue(refs.quickQuestion, snap => {
   const q = snap.val();
