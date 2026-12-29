@@ -1,8 +1,8 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.41";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.41";
-import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
+} from "./nana-core.js?v=2.9.42";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.42";
+import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.42";
 
 const {
   CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
@@ -566,7 +566,7 @@ export function renderContacts(connectedList = []) {
     plate.className = 'contact-nameplate';
     plate.textContent = m.name;
     card.append(photoWrap, plate);
-    NanaCore.bindFeatherTap(card, () => window.openCallConfirmation(m), { instant: false, maxMovePx: 36 });
+    NanaCore.bindFeatherTap(card, () => window.openCallConfirmation(m), { instant: false, maxMovePx: 90 });
     grid.appendChild(card);
   });
 }
@@ -651,7 +651,20 @@ window.forceWebhookAndMemberSync = async () => {
   }
 };
 
+let confirmOpenedAtMs = 0;
+let outboundStartedAtMs = 0;
+let radioToggledAtMs = 0;
+// A shaky double-tap must not press whatever button appears under her finger next
+const isStrayRepeatTap = (sinceMs, guardMs, target) => {
+  const gapMs = Date.now() - sinceMs;
+  if (gapMs >= guardMs) return false;
+  NanaCore.logUxFriction?.('guard_reject', 'double_tap_guard', { gapMs, minGapMs: guardMs, target });
+  return true;
+};
+
 window.openCallConfirmation = (member) => {
+  hideNoAnswerScreen();
+  confirmOpenedAtMs = Date.now();
   pendingCallContact = member;
   $('confirm-prompt-title').innerText = `Call ${member.name}?`;
   const img = $('confirm-photo');
@@ -678,11 +691,50 @@ window.dismissCallConfirm = () => {
   $('confirm-modal').style.display = 'none';
   pendingCallContact = null;
 };
+window.tapDismissCallConfirm = () => {
+  if (!isStrayRepeatTap(confirmOpenedAtMs, 500, 'No, go back')) window.dismissCallConfirm();
+};
 window.executeConfirmedCall = () => {
+  if (isStrayRepeatTap(confirmOpenedAtMs, 500, 'Yes, call now')) return;
   unlockCallAudioImmediate();
   const t = pendingCallContact;
   window.dismissCallConfirm();
   if (t) startCallFromNana(t);
+};
+window.tapCancelOutgoingCall = () => {
+  if (!isStrayRepeatTap(outboundStartedAtMs, 1200, 'Cancel call')) window.endCall(true);
+};
+
+// --- "ISN'T ANSWERING" SCREEN (Nana's tablet, after an unanswered or declined call) ---
+let noAnswerMember = null;
+let noAnswerTimer = null;
+let noAnswerShownAtMs = 0;
+function hideNoAnswerScreen() {
+  clearTimeout(noAnswerTimer);
+  noAnswerMember = null;
+  if ($('no-answer-modal')) $('no-answer-modal').style.display = 'none';
+}
+function showNoAnswerScreen(member, wasDeclined = false) {
+  const modal = $('no-answer-modal');
+  if (role !== 'nana' || !modal || !member) return;
+  hideNoAnswerScreen();
+  noAnswerMember = member;
+  noAnswerShownAtMs = Date.now();
+  const img = $('no-answer-photo');
+  img.onerror = () => { img.onerror = null; img.src = member.fallback; };
+  img.src = member.photo;
+  $('no-answer-title').innerText = wasDeclined ? `${member.name} is busy right now` : `${member.name} isn't answering`;
+  modal.style.display = 'flex';
+  noAnswerTimer = setTimeout(hideNoAnswerScreen, 45000);
+}
+window.tapNoAnswerRetry = () => {
+  if (isStrayRepeatTap(noAnswerShownAtMs, 700, 'Try again')) return;
+  const member = noAnswerMember;
+  hideNoAnswerScreen();
+  if (member) startCallFromNana(member);
+};
+window.tapNoAnswerClose = () => {
+  if (!isStrayRepeatTap(noAnswerShownAtMs, 700, 'Call someone else')) hideNoAnswerScreen();
 };
 
 // --- 4. CLASSIC FM RADIO STREAMING ---
@@ -714,6 +766,11 @@ window.closeRadioScreen = () => {
   hooks.broadcastScreen?.();
 };
 
+window.tapToggleClassicFM = () => {
+  if (isStrayRepeatTap(radioToggledAtMs, 900, 'Radio start/stop')) return;
+  radioToggledAtMs = Date.now();
+  window.toggleClassicFM();
+};
 window.toggleClassicFM = () => state.isRadioPlaying
   ? window.stopRadioAndSync(true)
   : set(refs.entertainment, { activeKey: "classicfm", title: "Classic FM Radio 🎻", timestamp: Date.now() });
@@ -1358,6 +1415,56 @@ function stopRingingUI() {
 // --- 7. CALL SIGNALING, ACCIDENTAL END-CALL MODAL & SIGNAL-DIP JITTER GUARD ---
 let pendingOutboundCall = null;
 
+// How each of Nana's unanswered calls ended: kept per member (last 30) until they next speak, and logged for the 48h report
+const ATTEMPT_OUTCOME_TEXT = { no_answer: 'no answer', declined: 'declined', cancelled: 'Nana cancelled' };
+function recordUnansweredNanaCall(call, outcome) {
+  const rangSec = Math.max(0, Math.round((Date.now() - call.startedAt) / 1000));
+  NanaCore.logDiagEvent?.('call', `out_${outcome}`, `${call.targetName}: ${ATTEMPT_OUTCOME_TEXT[outcome]} after ${rangSec}s`, { dur: rangSec });
+  if (!call.targetId) return;
+  runTransaction(ref(db, `${basePath}/nanaCallAttempts/${call.targetId}`), cur => {
+    const next = { ...(cur || {}), [call.startedAt]: { at: call.startedAt, outcome, rangSec } };
+    Object.keys(next).sort().slice(0, -30).forEach(k => delete next[k]);
+    return next;
+  }).catch(() => {});
+}
+
+function formatCallMoment(ms) {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(' ', '');
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (d.toDateString() === new Date().toDateString()) return `Today ${time}`;
+  if (d.toDateString() === yesterday.toDateString()) return `Yesterday ${time}`;
+  return `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${time}`;
+}
+
+let myNanaCallAttempts = {};
+function renderNanaCallAttempts() {
+  const card = $('nana-attempts-card');
+  if (role !== 'family' || !card) return;
+  const lastSpokeMs = Object.values(state.callHistorySnap || {})
+    .filter(c => c?.partnerId === activeFamilyMember.id && c.connected)
+    .reduce((max, c) => Math.max(max, Number(c.endedAt) || 0), 0);
+  const tries = Object.values(myNanaCallAttempts)
+    .filter(a => Number(a?.at) > lastSpokeMs)
+    .sort((a, b) => b.at - a.at);
+  card.style.display = tries.length ? 'block' : 'none';
+  if (!tries.length) return;
+  const row = a => `<li>${formatCallMoment(a.at)} <span>• ${a.outcome === 'declined' ? 'you were busy' : `rang for ${Number(a.rangSec) || 0}s`}</span></li>`;
+  card.innerHTML = `
+    <div class="nana-attempts-title">📞 Nana tried to call you ${tries.length === 1 ? 'once' : `${tries.length} times`}</div>
+    <div class="nana-attempts-sub">${lastSpokeMs ? `Since you last spoke: ${formatCallMoment(lastSpokeMs)}` : 'Since you last spoke'}</div>
+    <ul>${tries.slice(0, 4).map(row).join('')}</ul>
+    ${tries.length > 4 ? `<details><summary>Show ${tries.length - 4} earlier</summary><ul>${tries.slice(4).map(row).join('')}</ul></details>` : ''}`;
+}
+hooks.renderNanaCallAttempts = renderNanaCallAttempts;
+if (role === 'family') {
+  onValue(ref(db, `${basePath}/nanaCallAttempts/${activeFamilyMember.id}`), snap => {
+    myNanaCallAttempts = snap.val() || {};
+    renderNanaCallAttempts();
+  });
+}
+
 let recentNanaOutgoingMs = [];
 let nanaCallConnectedAtMs = 0;
 
@@ -1372,8 +1479,10 @@ function flushNanaCallEndedDiag() {
 
 async function startCallFromNana(member) {
   if (!settings.callingEnabled || isHiddenFromNana(member.id)) return;
+  hideNoAnswerScreen();
   nanaCallConnectedAtMs = 0;
   const nowMs = Date.now();
+  outboundStartedAtMs = nowMs;
   recentNanaOutgoingMs = recentNanaOutgoingMs.filter(t => (nowMs - t) < 120000);
   recentNanaOutgoingMs.push(nowMs);
   NanaCore.markDiagMeaningfulAction?.();
@@ -1407,7 +1516,7 @@ async function startCallFromNana(member) {
       timestamp: Date.now()
     });
     touchMemberLastCallAt(member.id);
-    pendingOutboundCall = { targetName: member.name, startedAt: Date.now() };
+    pendingOutboundCall = { targetId: member.id, targetName: member.name, startedAt: Date.now() };
   } catch (_) {
     state.currentState = 'idle';
     showScreen('grid-screen');
@@ -1420,10 +1529,12 @@ async function startCallFromNana(member) {
       const unanswered = pendingOutboundCall;
       pendingOutboundCall = null;
       if (unanswered) {
+        recordUnansweredNanaCall(unanswered, 'no_answer');
         hooks.reportNanaRestlessnessEvent?.('call', unanswered.targetName);
       }
       speakMsg(`Sorry, ${member.spokenName} could not answer right now.`);
       await executeEndCallCleanup();
+      if (!['ringing_nana', 'connected'].includes(state.currentState)) showNoAnswerScreen(member);
     }
   }, (Number(settings.ringDurationSec) || 60) * 1000);
 }
@@ -1815,6 +1926,7 @@ onValue(refs.callState, snap => {
   }
 
   if (role === 'nana') {
+    if (data.status && data.status !== 'idle') hideNoAnswerScreen();
     if (data.status === 'connected') {
       pendingOutboundCall = null;
       hooks.resetNanaRestlessnessCalls?.();
@@ -1826,6 +1938,7 @@ onValue(refs.callState, snap => {
       if (pendingOutboundCall) {
         const unanswered = pendingOutboundCall;
         pendingOutboundCall = null;
+        recordUnansweredNanaCall(unanswered, data.declinedBy ? 'declined' : (Date.now() - nanaCancelledOwnCallAtMs < 2500 ? 'cancelled' : 'no_answer'));
         if (data.declinedBy || (Date.now() - unanswered.startedAt >= 5000)) {
           hooks.reportNanaRestlessnessEvent?.('call', unanswered.targetName);
         }
@@ -1843,6 +1956,7 @@ onValue(refs.callState, snap => {
           const partnerName = FAMILY_NAMES[partnerId] || resolveMemberById(partnerId).name || 'Family';
           if (partnerId && partnerId !== 'nana' && partnerId !== 'family') {
             touchMemberLastCallAt(partnerId);
+            remove(ref(db, `${basePath}/nanaCallAttempts/${partnerId}`)).catch(() => {});
           }
           push(refs.callHistory, {
             partnerId,
@@ -1954,6 +2068,7 @@ onValue(refs.callState, snap => {
       if (prevStatus === 'calling_family' && data.declinedBy && (Date.now() - nanaCancelledOwnCallAtMs > 2500)) {
         const targetMember = resolveMemberById(prevTargetId || data.declinedBy);
         speakMsg(`Sorry, ${targetMember.spokenName} is busy right now.`);
+        showNoAnswerScreen(targetMember, true);
       }
       if (state.returnToVideoAfterCall) {
         state.returnToVideoAfterCall = false;
@@ -2021,7 +2136,7 @@ if (role === 'family') {
   window.wakeScreenAndResetDimTimer?.();
 
   // Bind instant feather-touch (pointerdown) onto Nana's primary nav pills and confirmation buttons
-  document.querySelectorAll('.nav-pill-btn[onclick], #confirm-modal .confirm-btn, #nana-question-modal .q-giant-choice').forEach(btn => {
+  document.querySelectorAll('.nav-pill-btn[onclick], #confirm-modal .confirm-btn, #no-answer-modal .confirm-btn, #nana-question-modal .q-giant-choice, #radio-screen button[onclick], #message-ticker-bar').forEach(btn => {
     const orig = btn.onclick;
     if (typeof orig !== 'function') return;
     btn.onclick = null;

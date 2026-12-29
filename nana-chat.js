@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.41";
+} from "./nana-core.js?v=2.9.42";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -4001,7 +4001,7 @@ function isScreensaverAllowedNow() {
   if (NanaCore.isNanaVideoActivelyPlaying?.() || NanaCore.isChatVideoActivelyPlaying?.()) return false;
 
   const blockingModals = [
-    'nana-question-modal', 'confirm-modal', 'admin-pin-modal',
+    'nana-question-modal', 'confirm-modal', 'no-answer-modal', 'admin-pin-modal',
     'care-home-staff-modal', 'bulletin-modal', 'nana-voice-record-overlay',
     'nana-reply-chooser-overlay', 'nana-chat-video-overlay'
   ];

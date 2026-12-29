@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.41";
+} from "./nana-core.js?v=2.9.42";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -1564,6 +1564,7 @@ hooks.renderTodaysCallsBanner = renderTodaysCallsBanner;
 
 onValue(query(refs.callHistory, limitToLast(60)), snap => {
   state.callHistorySnap = snap.val() || {};
+  hooks.renderNanaCallAttempts?.();
   renderTodaysCallsBanner();
   if (role === 'nana') hooks.renderContacts?.(state.connectedMemberIds);
   else updateFamilyPresenceBanner();
@@ -2021,6 +2022,7 @@ if (role === 'nana') {
     else if (type === 'hint') pendingPatStats.hints += 1;
     else if (type === 'auto_hint') pendingPatStats.autoHints += 1;
     else if (type === 'stuck_tap') pendingPatStats.stuckTaps += 1;
+    else if (type === 'stuck_screen') logDiagEvent('game', 'pat_stuck', `${meta.completed || 0}/8 done after ${meta.moves || 0} moves`);
     if (meta && typeof meta === 'object') {
       pendingPatLastBoard = {
         suitsCount: Number(meta.suitsCount) || 1,
@@ -2155,7 +2157,7 @@ if (role === 'nana') {
   };
 
   const getTopmostUxScopeRoot = () => {
-    const modalIds = ['nana-voice-record-overlay', 'nana-reply-chooser-overlay', 'confirm-modal', 'nana-question-modal', 'chat-photo-browser-overlay', 'care-home-staff-modal', 'bulletin-modal'];
+    const modalIds = ['nana-voice-record-overlay', 'nana-reply-chooser-overlay', 'confirm-modal', 'no-answer-modal', 'nana-question-modal', 'chat-photo-browser-overlay', 'care-home-staff-modal', 'bulletin-modal'];
     for (const id of modalIds) {
       const m = $(id);
       if (m && getComputedStyle(m).display !== 'none') return m;
@@ -2838,18 +2840,34 @@ function build48hDiagnosticReport() {
   const vidPlays = countEv('media', 'vid_play') || diagEntries.filter(([, v]) => v.cat === 'nav' && v.det === 'video_playing').length;
   const vidStops = countEv('media', 'vid_stop');
   const radioOns = countEv('media', 'radio_on') || diagEntries.filter(([, v]) => v.cat === 'nav' && v.det === 'radio').length;
+  const patUsage = Object.keys(state.dailyUsageSnap || {}).sort().slice(-2).map(day => {
+    const d = state.dailyUsageSnap[day] || {};
+    const ps = d.patienceStats || {};
+    const n = k => Number(ps[k]) || 0;
+    const board = ps.lastBoard ? `, last board ${ps.lastBoard.completed || 0}/8 done after ${ps.lastBoard.moves || 0} moves` : '';
+    return `  Patience ${day}: ${Math.round((Number(d.patienceSec) || 0) / 60)} min, ${Number(d.patienceGames) || 0} games, ${n('wins')} wins, ${n('moves')} moves, ${n('suits')} suits, ${n('hints')} hints asked + ${n('autoHints')} auto, ${n('stuckTaps')} covered-card taps${board}`;
+  });
+  const patStuck = countEv('game', 'pat_stuck');
+  const callEndLine = ['no_answer', 'declined', 'cancelled'].map(k => {
+    const evs = diagEntries.filter(([, v]) => v.cat === 'call' && v.ev === `out_${k}`);
+    const avg = evs.length ? Math.round(evs.reduce((s, [, v]) => s + (Number(v.dur) || 0), 0) / evs.length) : 0;
+    return `${evs.length} ${k === 'cancelled' ? 'cancelled by Nana' : k.replace('_', ' ')}${evs.length ? ` (avg ${avg}s)` : ''}`;
+  }).join(', ');
   const patienceStarts = countEv('game', 'new_game') || diagEntries.filter(([, v]) => v.cat === 'nav' && v.det === 'patience').length;
 
   const lines = [
     `=== NanaPhone 48-Hour Tablet Diagnostic & Usage Report ===`,
     `Generated: ${nowStr} | Portal Version: v${CONFIG.appVersion}`,
     `Tablet Status: ${p.online ? 'Online' : 'Offline'} | Screen: ${p.currentScreen || 'Unknown'} | Battery: ${p.batteryLevel != null ? `${p.batteryLevel}% (${p.isCharging ? 'Charging' : 'Unplugged'})` : 'Unknown'} | LowPower: ${p.lowPowerMode ? 'ON' : 'OFF'}`,
-    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 6}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
+    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 6}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}, callNoiseCancel=${settings.callNoiseCancellation !== false}, callVoiceFilter=${settings.callVoiceFilter !== false}`,
     ``,
     `--- 48h Usage Summary ---`,
     `  Calls: ${callOut} outgoing, ${callAns} answered, ${callMiss} missed${callEnds.length ? ` (avg ${avgCallSec}s)` : ''}`,
+    `  Nana's unanswered calls: ${callEndLine}`,
     `  Family Chat: ${chatOpens} opens, ${msgTextSent} text sent, ${msgVoiceSent} voice sent, ${photosOpened} photo/video browser opens`,
-    `  Entertainment: ${vidPlays} video starts (${vidStops} stops), ${radioOns} radio starts, ${patienceStarts} Patience games`
+    `  Entertainment: ${vidPlays} video starts (${vidStops} stops), ${radioOns} radio starts, ${patienceStarts} Patience games`,
+    ...patUsage,
+    ...(patStuck ? [`  Patience stuck screens shown: ${patStuck}`] : [])
   ];
 
   // Screen visits breakdown

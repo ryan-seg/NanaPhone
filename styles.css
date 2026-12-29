@@ -1,5 +1,5 @@
 :root {
-  --nana-styles-version: "2.9.41";
+  --nana-styles-version: "2.9.42";
   --bg-main: #090d16; --bg-panel: #17212b; --bg-card: #1e293b; --bg-nameplate: #0f172a;
   --text-main: #ffffff; --text-accent: #fef08a; --text-muted: #cbd5e1;
   --border-main: #94a3b8; --border-accent: #facc15;
@@ -409,7 +409,7 @@ body.role-family #chat-photo-browser-overlay { padding: 14px 16px 20px 16px; }
 .cpb-nav-btn:disabled { opacity: 0.32; filter: grayscale(0.6); cursor: default; }
 
 #senior-onscreen-keyboard { display: none; width: 100%; flex: 1; min-height: 0; flex-direction: column; justify-content: space-between; gap: 0; background: var(--bg-panel); padding: 4px 8px 34px 8px; border-top: 4px solid var(--border-accent); z-index: 25; }
-#senior-onscreen-keyboard, #senior-onscreen-keyboard button, .tg-composer-area, .tg-text-display, .tg-send-btn, #nana-reply-chooser-overlay, #nana-reply-chooser-overlay button, #nana-voice-record-overlay, #nana-voice-record-overlay button, #nana-question-modal button, #confirm-modal button, .header-bar .nav-pill-btn, .nana-top-nav .nav-pill-btn, .tg-header .nav-pill-btn, .ch-key-btn, .chat-photos-btn, .cpb-close-btn, .cpb-nav-btn {
+#senior-onscreen-keyboard, #senior-onscreen-keyboard button, .tg-composer-area, .tg-text-display, .tg-send-btn, #nana-reply-chooser-overlay, #nana-reply-chooser-overlay button, #nana-voice-record-overlay, #nana-voice-record-overlay button, #nana-question-modal button, #confirm-modal button, #no-answer-modal button, #outbound-screen button, #radio-screen button, .message-ticker-bar, .header-bar .nav-pill-btn, .nana-top-nav .nav-pill-btn, .tg-header .nav-pill-btn, .ch-key-btn, .chat-photos-btn, .cpb-close-btn, .cpb-nav-btn {
   touch-action: none;
 }
 .feather-tap-flash {
@@ -623,6 +623,14 @@ body.role-family #chat-photo-browser-overlay { padding: 14px 16px 20px 16px; }
 #confirm-photo { width: 165px; height: 165px; border-radius: 50%; object-fit: cover; border: 6px solid #ff0; margin-bottom: 10px; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: transform 0.1s ease, border-color 0.12s ease; box-shadow: 0 0 24px rgba(34,197,94,0.4); }
 #confirm-photo:active, #confirm-photo.feather-tap-flash { transform: scale(0.96); border-color: #22c55e; }
 .confirm-btn-row { display: flex; gap: 20px; margin-top: 20px; }
+/* Nana's call pop-ups: buttons fill the bottom of the screen so low taps still land */
+#no-answer-modal { display: none; position: fixed; inset: 0; background: rgba(9,13,22,0.98); z-index: 141; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+#no-answer-photo { width: 165px; height: 165px; border-radius: 50%; object-fit: cover; border: 6px solid #fff; margin-bottom: 10px; }
+#no-answer-title { font-size: 3.2rem; color: #ffff00; margin: 0 0 10px 0; }
+#no-answer-modal p { font-size: 1.7rem; color: #e2e8f0; font-weight: 700; margin: 0; }
+#confirm-modal, #no-answer-modal { padding: 16px 16px 12px; }
+#confirm-modal .confirm-btn-row, #no-answer-modal .confirm-btn-row { width: 100%; flex: 1; min-height: 130px; gap: 24px; margin-top: 14px; }
+#confirm-modal .confirm-btn, #no-answer-modal .confirm-btn { flex: 1 1 0; min-width: 0; padding: 12px 16px; font-size: clamp(1.6rem, 3.6vw, 2.9rem); }
 .confirm-btn { padding: 16px 36px; font-size: 2rem; font-weight: 900; border-radius: 22px; cursor: pointer; border: 4px solid #fff; }
 
 #admin-pin-modal, #settings-modal, #phone-guide-modal { display: none; position: fixed; inset: 0; background: rgba(9,13,22,0.98); z-index: 160; flex-direction: column; align-items: center; justify-content: flex-start; padding: 56px 12px 36px 12px; overflow-y: auto; overflow-x: hidden; overscroll-behavior-x: none; max-width: 100vw; color: #fff; text-align: center; }
@@ -1621,3 +1629,11 @@ body.role-family #bulletin-modal .tg-msg-text { font-size: 1.05rem; line-height:
   filter: brightness(1.14);
   transition: box-shadow 0.2s ease, filter 0.2s ease;
 }
+
+/* Family page: Nana's unanswered calls since they last spoke */
+#nana-attempts-card { background: #7c2d12; border: 2px solid #fbbf24; border-radius: 14px; padding: 10px 14px; width: 92vw; max-width: 540px; text-align: left; color: #fff; flex-shrink: 0; }
+.nana-attempts-title { font-size: 1.1rem; font-weight: 900; color: #fef08a; }
+.nana-attempts-sub { font-size: 0.88rem; color: #fed7aa; font-weight: 700; }
+#nana-attempts-card ul { list-style: none; margin: 6px 0 0; padding: 0; font-size: 0.95rem; font-weight: 800; line-height: 1.55; }
+#nana-attempts-card li span { color: #fed7aa; font-weight: 600; }
+#nana-attempts-card summary { cursor: pointer; margin-top: 4px; font-size: 0.9rem; color: #fde68a; font-weight: 800; }

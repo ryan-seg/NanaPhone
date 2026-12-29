@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, set, update, remove
-} from "./nana-core.js?v=2.9.41";
+} from "./nana-core.js?v=2.9.42";
 
 const {
   CONFIG, SERVICE_TOKEN, role, activeFamilyMember, isAdminFamilyMember,
@@ -499,7 +499,8 @@ window.removeCustomFamilyMember = async (memberId) => {
       remove(ref(db, `${basePath}/hiddenContacts/${memberId}`)),
       remove(ref(db, `${basePath}/callSchedules/${memberId}`)),
       remove(ref(db, `${basePath}/missedCalls/${memberId}`)),
-      remove(ref(db, `${basePath}/memberLastCallAt/${memberId}`))
+      remove(ref(db, `${basePath}/memberLastCallAt/${memberId}`)),
+      remove(ref(db, `${basePath}/nanaCallAttempts/${memberId}`))
     ]);
     if (editingMemberId === memberId) resetMemberForm();
     renderManageFamilyMembersList();
