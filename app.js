@@ -1,8 +1,9 @@
 import {
-  $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.43";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.43";
-import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.43";
+  $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction, query, limitToFirst
+} from "./nana-core.js?v=2.9.44";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.44";
+import { startCallSoundMeter } from "./nana-callsound.js?v=2.9.44";
+import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.44";
 
 const {
   CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
@@ -304,7 +305,7 @@ function unlockCallAudioImmediate() {
     }
   };
 
-  // Family call-sound switches. Shared settings: noise cancel is applied by the tablet, the voice filter by this phone.
+  // Family call-sound switches. Shared settings: noise cancel runs on both the tablet's and this phone's microphone, the voice filter only on this phone.
   window.setInCallSound = (key, on) => {
     logCall('sound-switch', `${key}=${on ? 'on' : 'off'}`);
     window.updateSetting(key, !!on).catch(() => {});
@@ -1043,6 +1044,8 @@ let diagTimer = null;
 // One sound-quality summary per call from each device (callQuality), so poor sound can be traced to a cause
 let callQuality = null;
 let callQualityTimer = null;
+let finishSoundMeter = null;
+const CALL_QUALITY_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const QUALITY_STATS = { sendLoss: 'audioSendPacketLoss', recvLoss: 'audioRecvPacketLoss', rtt: 'networkRoundTripTime', jitter: 'audioRecvJitter', audioBps: 'audioSendBitsPerSecond' };
 
 function startCallQuality(co) {
@@ -1055,6 +1058,14 @@ function startCallQuality(co) {
       drops: 0, wobbles: 0, ncFailed: 0, samples: 0, ncOn: 0, vfOn: 0,
       stats: {}, micSum: 0, micCount: 0, micPeak: 0, micQuiet: 0
     };
+  }
+  if (!finishSoundMeter && settings.callSoundAnalysis !== false && NanaCore.audioCtx && !NanaCore.isLowPowerMode?.()) {
+    // Looks up the live call each time, so it carries on across a reconnect
+    finishSoundMeter = startCallSoundMeter(NanaCore.audioCtx, () => ({
+      sent: callObject?.participants()?.local?.tracks?.audio?.persistentTrack || null,
+      heard: $('remote-audio')?.srcObject?.getAudioTracks?.()[0] || null,
+      filtered: isVoiceFilterPlaying() ? remoteVoiceFilterNodes.gain : null
+    }), () => lastAppliedCallNoiseCancel ? 'ncOn' : 'ncOff');
   }
   clearInterval(callQualityTimer);
   callQualityTimer = setInterval(() => sampleCallQuality(co), 10000);
@@ -1087,8 +1098,19 @@ async function sampleCallQuality(co) {
   });
 }
 
+// Each finished call clears out the oldest summaries, so nothing depends on anyone opening Controls
+function purgeOldCallQuality() {
+  onValue(query(refs.callQuality, limitToFirst(20)), snap => {
+    const cutoff = Date.now() - CALL_QUALITY_KEEP_MS;
+    const old = Object.entries(snap.val() || {}).filter(([, v]) => !(Number(v?.ts) >= cutoff));
+    if (old.length) update(refs.callQuality, Object.fromEntries(old.map(([k]) => [k, null]))).catch(() => {});
+  }, { onlyOnce: true });
+}
+
 function finishCallQuality() {
   clearInterval(callQualityTimer);
+  const sound = finishSoundMeter?.() || null;
+  finishSoundMeter = null;
   const q = callQuality;
   callQuality = null;
   if (!q) return;
@@ -1105,8 +1127,9 @@ function finishCallQuality() {
     micAvg: q.micCount ? Number((q.micSum / q.micCount).toFixed(4)) : null,
     micPeak: q.micCount ? Number(q.micPeak.toFixed(4)) : null,
     micQuietPct: share(q.micQuiet, q.micCount),
-    ncPct: share(q.ncOn, q.samples), vfPct: share(q.vfOn, q.samples)
-  }).catch(() => {});
+    ncPct: share(q.ncOn, q.samples), vfPct: share(q.vfOn, q.samples),
+    sound
+  }).then(() => purgeOldCallQuality()).catch(() => {});
 }
 
 function logCall(evt, detail = '') {

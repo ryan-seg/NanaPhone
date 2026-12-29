@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.43";
+} from "./nana-core.js?v=2.9.44";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -161,6 +161,8 @@ const fmtDelay = (sec) => {
           <div class="opt-row" style="margin-bottom:8px;">${optBtns('callNoiseCancellation', [[true,'✨ Daily AI Noise Cancel ON'],[false,'Off']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">Voice-Focused Sound Filter (on family callers' side):</div>
           <div class="opt-row">${optBtns('callVoiceFilter', [[true,'🎙️ Voice-Focused Filter ON'],[false,'Off']])}</div>
+          <div class="settings-sub" style="margin:8px 0 4px;">Measure call sound for the 48-hour report (numbers only, nothing is recorded; kept 7 days):</div>
+          <div class="opt-row">${optBtns('callSoundAnalysis', [[true,'📊 Measuring ON'],[false,'Off']])}</div>
         </div>
         <div class="settings-card">
           <div class="settings-label"><span>📞 Video Calling on Nana's Tablet</span><span class="calling-status-lbl" style="font-size:0.9rem;"></span></div>

@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.43";
+} from "./nana-core.js?v=2.9.44";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -2882,16 +2882,42 @@ function buildWeeklyTrendLines() {
   return lines;
 }
 
+// Frequency measurements in both directions. "Sent" on one device should match "heard" on the other.
+function buildCallSoundLines(q) {
+  if (!q.sound) return [];
+  const nana = q.device === 'nana';
+  const names = {
+    sent: nana ? 'Nana, leaving the tablet' : `${q.member}, leaving their phone`,
+    heard: nana ? `${q.member}, as it reaches Nana` : 'Nana, as it reaches the phone',
+    filtered: 'Nana, after the voice filter'
+  };
+  const lines = [];
+  Object.keys(names).forEach(point => {
+    const p = q.sound.points?.[point];
+    Object.entries(p?.states || {}).forEach(([key, s]) => {
+      const b = s.bands;
+      lines.push(`      ${names[point]} (noise cancel ${key === 'ncOn' ? 'on' : 'off'}, ${s.sec}s): ${b ? `deep ${b.deep}% voice ${b.voice}% harsh ${b.harsh}% crisp ${b.crisp}%` : 'no speech measured'} | level ${s.levelDb ?? '?'}dB, sound ${s.talkPct}% of the time | ${s.gapsPerMin} gaps/min | clipped ${s.clippedPct}% | ${s.whistleHz ? `whistle ${s.whistleHz}Hz (${s.whistleCount}x)` : 'no whistle'}`);
+    });
+    if (point !== 'filtered' && p?.shortSounds?.length) {
+      const list = p.shortSounds.map(([sec, ms, hz, db]) => `${new Date(sec * 1000).toLocaleTimeString('en-GB', { hour12: false })} ${ms}ms ${hz}Hz ${db}dB`);
+      lines.push(`      Short sounds, ${names[point]}: ${list.join(', ')}`);
+    }
+  });
+  if (q.sound.stopped) lines.push(`      Sound measuring stopped early: ${q.sound.stopped}`);
+  if (q.sound.msPerTick != null) lines.push(`      Measuring cost: ${q.sound.msPerTick}ms every 0.65s`);
+  return lines;
+}
+
 function buildCallQualityLines() {
   const entries = getFiltered48hEntries(state.callQualitySnap);
   if (!entries.length) return ['  (No calls measured yet)'];
   const pct = v => v == null ? '?' : `${((v > 1 ? v / 100 : v) * 100).toFixed(1)}%`;
   const ms = v => v == null ? '?' : `${Math.round(v < 10 ? v * 1000 : v)}ms`;
-  return entries.slice(0, 20).map(([, q]) => {
+  return entries.slice(0, 20).flatMap(([, q]) => {
     const t = new Date(Number(q.ts)).toLocaleString('en-GB', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
     const who = q.device === 'nana' ? `Nana's tablet (call with ${q.member})` : `${q.member}'s phone`;
     const mic = q.micAvg == null ? 'mic not measured' : `mic avg ${q.micAvg} peak ${q.micPeak}, quiet ${q.micQuietPct}%`;
-    return `  [${t}] ${who}, ${q.durSec}s: ${q.drops || 0} drops, ${q.wobbles || 0} wobbles | sound lost sending ${pct(q.sendLoss)} (worst ${pct(q.sendLossMax)}), receiving ${pct(q.recvLoss)} (worst ${pct(q.recvLossMax)}) | delay ${ms(q.rtt)}, jitter ${ms(q.jitter)}, sound ${q.audioBps == null ? '?' : Math.round(q.audioBps / 1000)}kbps | ${mic} | noise cancel on ${q.ncPct ?? '?'}%${q.ncFailed ? ` (failed ${q.ncFailed}x)` : ''}, voice filter on ${q.vfPct ?? '?'}%`;
+    return [`  [${t}] ${who}, ${q.durSec}s: ${q.drops || 0} drops, ${q.wobbles || 0} wobbles | sound lost sending ${pct(q.sendLoss)} (worst ${pct(q.sendLossMax)}), receiving ${pct(q.recvLoss)} (worst ${pct(q.recvLossMax)}) | delay ${ms(q.rtt)}, jitter ${ms(q.jitter)}, sound ${q.audioBps == null ? '?' : Math.round(q.audioBps / 1000)}kbps | ${mic} | noise cancel on ${q.ncPct ?? '?'}%${q.ncFailed ? ` (failed ${q.ncFailed}x)` : ''}, voice filter on ${q.vfPct ?? '?'}%`, ...buildCallSoundLines(q)];
   });
 }
 
@@ -3126,7 +3152,7 @@ window.clear48hDiagLog = async () => {
 };
 
 function pruneOldCallQuality(snapObj) {
-  const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
   const old = Object.entries(snapObj).filter(([, v]) => !(Number(v?.ts) >= cutoff));
   if (old.length) update(refs.callQuality, Object.fromEntries(old.map(([k]) => [k, null]))).catch(() => {});
 }

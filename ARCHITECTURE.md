@@ -13,6 +13,7 @@ One `index.html`, loaded as ES modules. Same code runs as **Nana's tablet** (`?r
 | `nana-popups.js` | Yes/No pop-ups on Nana's screen, scheduled prompts | prompts |
 | `nana-telemetry.js` | Presence/battery heartbeat, family status card, today's calls banner | "is Nana ok?" card |
 | `app.js` | Calls (Daily room, ringing, Telegram rings), radio, contact grid, missed calls, remote reload | calls, radio |
+| `nana-callsound.js` | Two-way call sound measurements: frequency balance, gaps, whistles, short sounds (never records audio) | call sound, squeaky, frequency |
 | `nana-pwa.js` | Installable home-screen app for family phones: service worker registration, "📲 Install" button (Android prompt / iPhone steps) | PWA, install |
 
 Rule: modules never import each other except via `nana-core.js`. They talk through `NanaCore.hooks.*` (functions a module registers) and `window.*` functions (called by `onclick` in index.html).
@@ -25,7 +26,7 @@ Rule: modules never import each other except via `nana-core.js`. They talk throu
 - `askNana(type, question, askedBy, extra)` – the only way to show a Yes/No pop-up.
 
 ## Firebase paths (`portals/<node>/…`)
-`callState` · `callHistory` · `presence` · `bulletin` · `settings` · `missedCalls` (family → Nana) · `nanaCallAttempts/<member>` (Nana → family calls nobody answered; last 30, cleared when they next speak) · `connectedMembers` · `hiddenContacts` · `callSchedules` · `entertainment` (radio on/off) · `videoStream` (queue, currentIndex, state, savedTimes, viewCounts) · `quickQuestion` · `questionHistory` · `commands/reloadAt` · `callBeat` (heartbeat while in a call) · `callQuality` (one sound summary per call from each device, 14 days) · `dailyUsage/<day>/issues` (daily counts for the weekly trend) · `callDiag/<nana|member>` (last 30 call events per device, for debugging)
+`callState` · `callHistory` · `presence` · `bulletin` · `settings` · `missedCalls` (family → Nana) · `nanaCallAttempts/<member>` (Nana → family calls nobody answered; last 30, cleared when they next speak) · `connectedMembers` · `hiddenContacts` · `callSchedules` · `entertainment` (radio on/off) · `videoStream` (queue, currentIndex, state, savedTimes, viewCounts) · `quickQuestion` · `questionHistory` · `commands/reloadAt` · `callBeat` (heartbeat while in a call) · `callQuality` (one sound summary per call from each device, including two-way frequency measurements; numbers only, purged after 7 days) · `dailyUsage/<day>/issues` (daily counts for the weekly trend) · `callDiag/<nana|member>` (last 30 call events per device, for debugging)
 
 ## Call state machine (`callState.status`)
 `idle` → `calling_family` (Nana dials; Telegram rings family) → `connected` (family taps Answer link)
