@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="MyraCall">
   <meta name="application-name" content="MyraCall">
   <meta name="theme-color" content="#0f5866">
-  <meta name="nanaphone-page-version" content="2.9.44">
+  <meta name="nanaphone-page-version" content="2.9.45">
   <link rel="icon" href="brand/favicon/favicon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="brand/favicon/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="apple-touch-icon" href="brand/pwa/apple-touch-icon.png?v=2">
@@ -31,7 +31,7 @@
     })();
   </script>
   <script>
-    window.__NANA_PAGE_VERSION = "2.9.44";
+    window.__NANA_PAGE_VERSION = "2.9.45";
     (function () {
       var checkIv, reloadIv;
       function ok() {
@@ -60,8 +60,8 @@
   <title>MyraCall</title>
   <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
   <script defer crossorigin src="https://unpkg.com/@daily-co/daily-js@0.95.0" onerror="if(!this.dataset.fb){this.dataset.fb='1';var s=document.createElement('script');s.defer=true;s.crossOrigin='anonymous';s.src='https://cdn.jsdelivr.net/npm/@daily-co/daily-js@0.95.0';document.head.appendChild(s);}"></script>
-  <link rel="stylesheet" href="styles.css?v=2.9.44">
-  <link rel="stylesheet" href="games/spider-solitaire.css?v=2.9.44">
+  <link rel="stylesheet" href="styles.css?v=2.9.45">
+  <link rel="stylesheet" href="games/spider-solitaire.css?v=2.9.45">
 </head>
 <body>
   <!-- Top 62px No-Touch Orientation Banner (Day, Time of Day, Date & Clock) -->
@@ -143,6 +143,7 @@
       <div class="q-btn-row">
         <button class="q-giant-choice q-yes-btn" onclick="submitNanaQuestionAnswer('YES')">✅ YES</button>
         <button class="q-giant-choice q-no-btn" onclick="submitNanaQuestionAnswer('NO')">✖ NO</button>
+        <button class="q-giant-choice q-ok-btn" onclick="acknowledgeImportantMessage()">👍 OKAY</button>
       </div>
     </div>
   </div>
@@ -433,6 +434,9 @@
       🔒 No portal features are currently enabled for your account. Please ask Ryan if you need access.
     </div>
 
+    <!-- Read receipts for this person's important messages -->
+    <div id="fam-important-receipts"></div>
+
     <!-- Family Portal 4-Tab Bar: 1. Availability -> 2. Ask Nana -> 3. Entertainment -> 4. Photos -->
     <div id="fam-tabs-bar" class="fam-tabs-bar">
       <button id="fam-tab-btn-avail" class="fam-tab-btn active" onclick="switchFamilyPortalTab('avail')">⏰ Availability</button>
@@ -483,6 +487,13 @@
 
     <!-- Tab 2: Ask Nana a Yes/No Question + Quick Media Prompts + Last 5 Questions History -->
     <div id="fam-pane-ask" class="fam-tab-pane">
+      <div class="settings-card" style="width:100%;margin-bottom:0;padding:12px;">
+        <div class="settings-label" style="font-size:1.02rem;"><span>📢 Important Message (No Answer Needed)</span></div>
+        <div class="settings-sub" style="margin-bottom:8px;">Pops up on Nana's screen, is read aloud, and stays until she presses Okay. You'll see here when she does.</div>
+        <textarea id="fam-important-input" class="family-input-box" rows="2" maxlength="200" placeholder="e.g. The doctor is coming at 2 o'clock today"></textarea>
+        <button type="button" class="opt-btn" style="width:100%;background:#b45309;border-color:#fcd34d;color:#fff;margin-bottom:10px;" onclick="sendImportantMessageToNana()">📢 Send Important Message</button>
+        <div id="fam-important-list" class="fam-q-history-list"></div>
+      </div>
       <div class="settings-card" style="width:100%;margin-bottom:0;padding:12px;">
         <div class="settings-label" style="font-size:1.02rem;">
           <span>❓ Pop-Up Yes/No Question on Nana's Screen</span>
@@ -755,14 +766,14 @@
     </div>
   </div>
 
-  <script type="module" src="nana-core.js?v=2.9.44"></script>
-  <script type="module" src="nana-settings.js?v=2.9.44"></script>
-  <script type="module" src="nana-chat.js?v=2.9.44"></script>
-  <script type="module" src="nana-video.js?v=2.9.44"></script>
-  <script type="module" src="nana-popups.js?v=2.9.44"></script>
-  <script type="module" src="nana-telemetry.js?v=2.9.44"></script>
-  <script type="module" src="nana-members.js?v=2.9.44"></script>
-  <script type="module" src="app.js?v=2.9.44"></script>
-  <script type="module" src="nana-pwa.js?v=2.9.44"></script>
+  <script type="module" src="nana-core.js?v=2.9.45"></script>
+  <script type="module" src="nana-settings.js?v=2.9.45"></script>
+  <script type="module" src="nana-chat.js?v=2.9.45"></script>
+  <script type="module" src="nana-video.js?v=2.9.45"></script>
+  <script type="module" src="nana-popups.js?v=2.9.45"></script>
+  <script type="module" src="nana-telemetry.js?v=2.9.45"></script>
+  <script type="module" src="nana-members.js?v=2.9.45"></script>
+  <script type="module" src="app.js?v=2.9.45"></script>
+  <script type="module" src="nana-pwa.js?v=2.9.45"></script>
 </body>
 </html>

@@ -1,9 +1,9 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction, query, limitToFirst
-} from "./nana-core.js?v=2.9.44";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.44";
-import { startCallSoundMeter } from "./nana-callsound.js?v=2.9.44";
-import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.44";
+} from "./nana-core.js?v=2.9.45";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.45";
+import { startCallSoundMeter } from "./nana-callsound.js?v=2.9.45";
+import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.45";
 
 const {
   CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,

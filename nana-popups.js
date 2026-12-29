@@ -1,8 +1,8 @@
-import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast } from "./nana-core.js?v=2.9.44";
+import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast } from "./nana-core.js?v=2.9.45";
 
 const {
   SERVICE_TOKEN, PORTAL_NODE_ID, GOOGLE_SCRIPT_URL,
-  basePath, db, role, senderName, refs, settings, state, hooks
+  basePath, db, role, senderName, refs, settings, state, hooks, activeFamilyMember, isAdminFamilyMember
 } = NanaCore;
 
 let activeQuestionData = null;
@@ -82,7 +82,7 @@ function scheduleQuestionExpiryTimer(q) {
   // Cap single setTimeout delay to 24h max safe timer; re-checks automatically on wake
   questionExpireTimer = setTimeout(() => {
     if (isQuestionExpired(activeQuestionData)) {
-      if (role === 'nana' && $('nana-question-modal')) $('nana-question-modal').style.display = 'none';
+      showNanaQuestionPopup();
       expireQuestionIfNeeded(activeQuestionData);
       if (role === 'family') refreshFamilyQuestionStatusUI();
     }
@@ -173,9 +173,12 @@ function hasUnreadFamilyChatMessages() {
 async function evaluateScheduledPopupsOnNana() {
   if (role !== 'nana') return;
   if (isQuestionExpired(activeQuestionData)) {
-    if ($('nana-question-modal')) $('nana-question-modal').style.display = 'none';
+    showNanaQuestionPopup();
     await expireQuestionIfNeeded(activeQuestionData);
   }
+  // A message that arrived overnight is read out once the morning comes
+  const waitingMsg = getPendingImportantMessage();
+  if (waitingMsg && waitingMsg.key !== lastAnnouncedImportantKey) showNanaQuestionPopup();
   if (!settings.periodicPopupsEnabled || NanaCore.isCurrentlyInNightWindow?.()) return;
   if (state.callSnap?.status && state.callSnap.status !== 'idle') return;
   if (activeQuestionData?.status === 'pending') return;
@@ -652,7 +655,123 @@ async function runGuidedStarTour(featureKey, startPt, steps, isSilent) {
 
 let popupShownAtMs = 0;
 
+// --- IMPORTANT MESSAGES (family -> Nana, "Okay" only) ---
+// Kept in their own queue so a later question or video prompt can't replace one before Nana has seen it.
+let importantMessages = {};
+let shownImportantKey = null;
+let importantShownAtMs = 0;
+let importantAckAtMs = 0;
+let resumeVideoAfterImportant = false;
+let lastAnnouncedImportantKey = (() => {
+  try { return localStorage.getItem('nana_last_important_key') || null; } catch (_) { return null; }
+})();
+
+const listImportantMessages = () => Object.entries(importantMessages)
+  .map(([key, v]) => ({ key, ...(v || {}) }))
+  .filter(m => m.text)
+  .sort((a, b) => (a.sentAt || 0) - (b.sentAt || 0));
+
+function getPendingImportantMessage() {
+  return listImportantMessages().find(m => m.status === 'pending') || null;
+}
+
+function showImportantMessage(msg) {
+  const modal = $('nana-question-modal');
+  if (msg.key !== shownImportantKey) {
+    shownImportantKey = msg.key;
+    importantShownAtMs = Date.now();
+    cancelGuidedStarTour();
+    if (NanaCore.isNanaVideoActivelyPlaying?.()) {
+      resumeVideoAfterImportant = true;
+      hooks.pauseVideo?.('question_popup');
+    }
+    $('q-popup-sender').innerText = `📢 Important message from ${msg.from || 'Family'}`;
+    $('q-popup-text').innerText = msg.text;
+    modal.classList.toggle('long-message', msg.text.length > 90);
+  }
+  modal.style.display = 'flex';
+  if (msg.key !== lastAnnouncedImportantKey && !NanaCore.isCurrentlyInNightWindow?.()) {
+    lastAnnouncedImportantKey = msg.key;
+    try { localStorage.setItem('nana_last_important_key', msg.key); } catch (_) {}
+    window.wakeFromNightMode?.();
+    hooks.startNormalDimCountdownOnPause?.();
+    if (settings.speakQuestions) window.speakNote?.(`Important message from ${msg.from || 'Family'}. ${msg.text}. Touch Okay when you have read it.`);
+  }
+}
+
+window.acknowledgeImportantMessage = () => {
+  const msg = getPendingImportantMessage();
+  if (!msg || msg.key !== shownImportantKey) return;
+  // The pop-up can appear under a finger already on its way down: that must not count as reading it
+  const gapMs = Date.now() - importantShownAtMs;
+  if (gapMs < 1200) {
+    NanaCore.logUxFriction?.('guard_reject', 'important_message_guard', { gapMs, minGapMs: 1200 });
+    return;
+  }
+  importantAckAtMs = Date.now();
+  state.lastActivityOrCallMs = importantAckAtMs;
+  NanaCore.markDiagMeaningfulAction?.();
+  NanaCore.logDiagEvent?.('chat', 'important_read', `From ${msg.from || 'Family'}`, { dur: gapMs / 1000 });
+  window.wakeScreenAndResetDimTimer?.();
+  update(ref(db, `${basePath}/importantMessages/${msg.key}`), { status: 'read', readAt: importantAckAtMs }).catch(() => {});
+  if (settings.speakQuestions) window.speakNote?.(`Thank you. ${msg.from || 'Your family'} will know you've read it.`);
+};
+
+window.sendImportantMessageToNana = () => {
+  const input = $('fam-important-input');
+  const text = (input?.value || '').trim();
+  if (!text) return alert('Please type a message for Nana first.');
+  const now = Date.now();
+  push(refs.importantMessages, {
+    text, from: NanaCore.senderName || senderName || 'Family', fromId: activeFamilyMember.id, status: 'pending', sentAt: now
+  }).catch(() => alert('Sorry, that message could not be sent. Please try again.'));
+  input.value = '';
+  // Keep a month of finished messages
+  const old = listImportantMessages().filter(m => m.status !== 'pending' && (m.sentAt || 0) < now - 30 * 864e5);
+  if (old.length) update(refs.importantMessages, Object.fromEntries(old.map(m => [m.key, null]))).catch(() => {});
+};
+
+function renderFamilyImportantMessages() {
+  const box = $('fam-important-list');
+  const receipts = $('fam-important-receipts');
+  if (!box || !receipts) return;
+  const all = listImportantMessages();
+  const mine = m => m.fromId === activeFamilyMember.id;
+  const save = (m, patch) => update(ref(db, `${basePath}/importantMessages/${m.key}`), patch).catch(() => {});
+
+  box.innerHTML = all.length ? '' : '<div style="color:#94a3b8;font-size:0.84rem;padding:6px;">No important messages sent yet.</div>';
+  all.slice(-5).reverse().forEach(m => {
+    const badge = m.status === 'read' ? `<span style="color:#4ade80;">✅ Nana pressed Okay, ${formatQuestionTimestamp(m.readAt)}</span>`
+      : m.status === 'removed' ? '<span style="color:#94a3b8;">✖ Removed before she read it</span>'
+      : '<span style="color:#facc15;">⏳ Waiting for Nana to press Okay</span>';
+    const row = document.createElement('div');
+    row.className = 'fam-q-hist-item';
+    row.innerHTML = `
+      <div class="fam-q-hist-info">
+        <div class="fam-q-hist-text">"${esc(m.text)}"</div>
+        <div class="fam-q-hist-meta">👤 ${esc(m.from || 'Family')} • ${formatQuestionTimestamp(m.sentAt)} • ${badge}</div>
+      </div>
+      ${m.status === 'pending' && (mine(m) || isAdminFamilyMember) ? '<button type="button" class="fam-q-mini-btn" style="background:#7f1d1d;border-color:#f87171;padding:6px 10px;">✖ Remove</button>' : ''}
+    `;
+    const btn = row.querySelector('button');
+    if (btn) btn.onclick = () => save(m, { status: 'removed', removedAt: Date.now() });
+    box.appendChild(row);
+  });
+
+  // Read receipt: stays on the sender's own page, whichever tab is open, until they close it
+  receipts.innerHTML = '';
+  all.filter(m => m.status === 'read' && mine(m) && !m.receiptSeenAt).forEach(m => {
+    const card = document.createElement('div');
+    card.className = 'fam-important-receipt';
+    card.innerHTML = `<div><strong>✅ Nana has read your message</strong><div>"${esc(m.text)}"</div><small>She pressed Okay: ${formatQuestionTimestamp(m.readAt)}</small></div><button type="button" class="fam-q-mini-btn">Got it</button>`;
+    card.querySelector('button').onclick = () => save(m, { receiptSeenAt: Date.now() });
+    receipts.appendChild(card);
+  });
+}
+
 window.submitNanaQuestionAnswer = async (choice) => {
+  // A second tap on "Okay" must not answer a question that was waiting underneath
+  if (Date.now() - importantAckAtMs < 800) return;
   if (!activeQuestionData || activeQuestionData.status !== 'pending') return;
   const qData = activeQuestionData;
   activeQuestionData = { ...activeQuestionData, status: 'answered' };
@@ -822,6 +941,14 @@ function showNanaQuestionPopup() {
   const modal = $('nana-question-modal');
   if (!modal) return;
   const q = activeQuestionData;
+  const important = (!state.currentState || state.currentState === 'idle') ? getPendingImportantMessage() : null;
+  modal.classList.toggle('important', !!important);
+  if (important) {
+    showImportantMessage(important);
+    return;
+  }
+  shownImportantKey = null;
+  modal.classList.remove('long-message');
   if (isQuestionExpired(q)) {
     modal.style.display = 'none';
     expireQuestionIfNeeded(q);
@@ -905,6 +1032,21 @@ if (role === 'family') {
     }
   }, 15000);
 }
+
+onValue(query(refs.importantMessages, limitToLast(30)), snap => {
+  importantMessages = snap.val() || {};
+  if (role === 'family') {
+    renderFamilyImportantMessages();
+  } else if (role === 'nana') {
+    showNanaQuestionPopup();
+    if (resumeVideoAfterImportant && !getPendingImportantMessage()) {
+      resumeVideoAfterImportant = false;
+      const idle = !state.currentState || state.currentState === 'idle';
+      if (idle && activeQuestionData?.status !== 'pending' && $('video-screen')?.classList.contains('active')) hooks.resumeVideo?.();
+    }
+  }
+});
+if (role === 'family') hooks.onFamilyMembersChanged.push(renderFamilyImportantMessages);
 
 onValue(refs.quickQuestion, snap => {
   const q = snap.val();

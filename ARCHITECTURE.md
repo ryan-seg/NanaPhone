@@ -26,7 +26,7 @@ Rule: modules never import each other except via `nana-core.js`. They talk throu
 - `askNana(type, question, askedBy, extra)` – the only way to show a Yes/No pop-up.
 
 ## Firebase paths (`portals/<node>/…`)
-`callState` · `callHistory` · `presence` · `bulletin` · `settings` · `missedCalls` (family → Nana) · `nanaCallAttempts/<member>` (Nana → family calls nobody answered; last 30, cleared when they next speak) · `connectedMembers` · `hiddenContacts` · `callSchedules` · `entertainment` (radio on/off) · `videoStream` (queue, currentIndex, state, savedTimes, viewCounts) · `quickQuestion` · `questionHistory` · `commands/reloadAt` · `callBeat` (heartbeat while in a call) · `callQuality` (one sound summary per call from each device, including two-way frequency measurements; numbers only, purged after 7 days) · `dailyUsage/<day>/issues` (daily counts for the weekly trend) · `callDiag/<nana|member>` (last 30 call events per device, for debugging)
+`callState` · `callHistory` · `presence` · `bulletin` · `settings` · `missedCalls` (family → Nana) · `nanaCallAttempts/<member>` (Nana → family calls nobody answered; last 30, cleared when they next speak) · `connectedMembers` · `hiddenContacts` · `callSchedules` · `entertainment` (radio on/off) · `videoStream` (queue, currentIndex, state, savedTimes, viewCounts) · `quickQuestion` · `questionHistory` · `importantMessages` (family → Nana, "Okay" only; pending/read/removed, finished ones kept 30 days) · `commands/reloadAt` · `callBeat` (heartbeat while in a call) · `callQuality` (one sound summary per call from each device, including two-way frequency measurements; numbers only, purged after 7 days) · `dailyUsage/<day>/issues` (daily counts for the weekly trend) · `callDiag/<nana|member>` (last 30 call events per device, for debugging)
 
 ## Call state machine (`callState.status`)
 `idle` → `calling_family` (Nana dials; Telegram rings family) → `connected` (family taps Answer link)
@@ -46,6 +46,8 @@ Safeguards: family pick-up is a transaction (must still be `calling_family`); ca
 
 ## Pop-up types (`quickQuestion.type`) and who handles the answer
 `family_question` (replies to chat + Telegram) · `leave_video_prompt` · `restart_video_prompt` · `next_video_prompt` · `unread_chat_prompt` · `idle_radio_prompt` · `idle_video_prompt`. Answers handled in `window.submitNanaQuestionAnswer` (nana-popups.js). Pop-ups are held back during calls and shown when the call ends (`window.refreshNanaQuestionPopup`).
+
+Important messages use the same pop-up but their own queue: they come before any question, never expire, and are shown oldest first until Nana presses Okay (`window.acknowledgeImportantMessage`), which gives the sender a read receipt on their page.
 
 ## Home-screen app (PWA) & branding
 - `manifest.webmanifest` (start_url `./?source=pwa`) + `sw.js` (offline page only, never caches app code) + `offline.html`. Logos and icons live in `brand/` (see `brand/README.md`); they're used only as app/home-screen icons and the favicon, never shown inside the app.
