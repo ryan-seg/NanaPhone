@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="MyraCall">
   <meta name="application-name" content="MyraCall">
   <meta name="theme-color" content="#0f5866">
-  <meta name="nanaphone-page-version" content="2.9.41">
+  <meta name="nanaphone-page-version" content="2.9.43">
   <link rel="icon" href="brand/favicon/favicon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="brand/favicon/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="apple-touch-icon" href="brand/pwa/apple-touch-icon.png?v=2">
@@ -31,7 +31,7 @@
     })();
   </script>
   <script>
-    window.__NANA_PAGE_VERSION = "2.9.41";
+    window.__NANA_PAGE_VERSION = "2.9.43";
     (function () {
       var checkIv, reloadIv;
       function ok() {
@@ -60,8 +60,8 @@
   <title>MyraCall</title>
   <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
   <script defer crossorigin src="https://unpkg.com/@daily-co/daily-js@0.95.0" onerror="if(!this.dataset.fb){this.dataset.fb='1';var s=document.createElement('script');s.defer=true;s.crossOrigin='anonymous';s.src='https://cdn.jsdelivr.net/npm/@daily-co/daily-js@0.95.0';document.head.appendChild(s);}"></script>
-  <link rel="stylesheet" href="styles.css?v=2.9.41">
-  <link rel="stylesheet" href="games/spider-solitaire.css?v=2.9.8">
+  <link rel="stylesheet" href="styles.css?v=2.9.43">
+  <link rel="stylesheet" href="games/spider-solitaire.css?v=2.9.43">
 </head>
 <body>
   <!-- Top 62px No-Touch Orientation Banner (Day, Time of Day, Date & Clock) -->
@@ -101,14 +101,25 @@
 
   <!-- Confirm Call Screen (30s Auto-Cancel) -->
   <div id="confirm-modal">
-    <h1 id="confirm-prompt-title" style="font-size:3.2rem;color:#ffff00;margin:0 0 14px 0;">Call Family?</h1>
+    <h1 id="confirm-prompt-title" >Call Family?</h1>
     <img id="confirm-photo" role="button" aria-label="Tap to call" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Family Member">
-    <p style="font-size:1.25rem;color:#86efac;font-weight:800;margin:0 0 6px 0;">Tap photo or green button to call</p>
-    <p id="confirm-missed-note" style="font-size:1.5rem;color:#fca5a5;margin:0 0 6px 0;font-weight:800;display:none;"></p>
-    <p style="font-size:1.5rem;color:#cbd5e1;margin:0;">Cancels in <span id="confirm-timer" style="color:#f87171;font-weight:bold;">30</span>s</p>
+    <p style="color:#86efac;">Tap photo or green button to call</p>
+    <p id="confirm-missed-note" style="color:#fca5a5;display:none;"></p>
+    <p style="color:#cbd5e1;">Cancels in <span id="confirm-timer" style="color:#f87171;font-weight:bold;">30</span>s</p>
     <div class="confirm-btn-row">
-      <button class="confirm-btn" style="background:#22c55e;color:#000;border:4px solid #fff;font-weight:900;padding:20px 28px;box-shadow:0 6px 20px rgba(34,197,94,0.45);" onclick="executeConfirmedCall()">📞 YES, CALL NOW</button>
-      <button class="confirm-btn" style="background:#ef4444;color:#fff;" onclick="dismissCallConfirm()">✖ NO, GO BACK</button>
+      <button id="confirm-yes-btn" class="confirm-btn" style="background:#22c55e;color:#000;" onclick="executeConfirmedCall()">📞 Yes, call now</button>
+      <button class="confirm-btn" style="background:#ef4444;color:#fff;" onclick="tapDismissCallConfirm()">✖ No, go back to homepage</button>
+    </div>
+  </div>
+
+  <!-- Shown to Nana after a call nobody picked up -->
+  <div id="no-answer-modal">
+    <img id="no-answer-photo" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="">
+    <h1 id="no-answer-title">Not answering</h1>
+    <p>Not to worry. You can try again now, or a little later.</p>
+    <div class="confirm-btn-row">
+      <button class="confirm-btn" style="background:#22c55e;color:#000;" onclick="tapNoAnswerRetry()">📞 Try again</button>
+      <button class="confirm-btn" style="background:#1d4ed8;color:#fff;" onclick="tapNoAnswerClose()">👪 Call someone else</button>
     </div>
   </div>
 
@@ -264,7 +275,7 @@
       <div id="radio-status-label" style="font-size:1.45rem;font-weight:900;color:var(--text-accent);">Radio Off</div>
     </div>
     <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;width:100%;">
-      <button class="giant-radio-btn" id="btn-classicfm" onclick="toggleClassicFM()">
+      <button class="giant-radio-btn" id="btn-classicfm" onclick="tapToggleClassicFM()">
         <span style="font-size:4rem;">🎻</span><span>Classic FM Radio</span>
         <span id="radio-action-prompt" style="font-size:1.25rem;font-weight:700;color:var(--text-muted);">(Tap to Start Radio)</span>
       </button>
@@ -275,7 +286,7 @@
         <button class="vol-step-btn" style="font-size:1.5rem;padding:10px 22px;" onclick="adjustNanaRadioVolume(-5)">🔉 Quieter</button>
         <button class="vol-step-btn" style="font-size:1.5rem;padding:10px 22px;background:#0284c7;" onclick="adjustNanaRadioVolume(5)">🔊 Louder</button>
       </div>
-      <button id="btn-bottom-radio-toggle" class="cancel-btn" style="font-size:1.35rem;padding:10px 24px;background:#059669;border-color:#4ade80;color:#fff;" onclick="toggleClassicFM()">▶️ Start Radio</button>
+      <button id="btn-bottom-radio-toggle" class="cancel-btn" style="font-size:1.35rem;padding:10px 24px;background:#059669;border-color:#4ade80;color:#fff;" onclick="tapToggleClassicFM()">▶️ Start Radio</button>
     </div>
     <audio id="nana-radio-stream" preload="none"></audio>
   </div>
@@ -332,7 +343,7 @@
     <img id="outbound-photo" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" style="width:180px;height:180px;border-radius:50%;border:7px solid #fff;margin-bottom:14px;object-fit:cover;">
     <h1 id="outbound-title" style="font-size:3.4rem;margin:0 0 8px 0;color:#fef08a;">Calling...</h1>
     <p id="outbound-sub" style="font-size:1.8rem;color:#cbd5e1;margin:0 0 20px 0;">Ringing their mobile now (1/6)...</p>
-    <button class="cancel-btn" onclick="endCall(true)">✖ Cancel Call</button>
+    <button class="cancel-btn" onclick="tapCancelOutgoingCall()">✖ Cancel Call</button>
   </div>
 
   <!-- 3. Incoming Ring Screen -->
@@ -410,6 +421,7 @@
     <div id="nana-presence-card" style="background:#1e293b;border:2px solid #38bdf8;border-radius:14px;padding:8px 14px;font-size:0.95rem;line-height:1.4;width:92vw;max-width:540px;">Checking tablet status...</div>
     <button id="family-ring-btn" class="giant-btn" style="height:11vh;min-height:74px;font-size:1.85rem;width:92vw;max-width:540px;border-width:5px;border-radius:26px;" onclick="startCallFromFamily()">📹 Ring Nana Now</button>
 
+    <div id="nana-attempts-card" style="display:none;"></div>
     <div id="family-action-row" style="display:flex;gap:8px;width:92vw;max-width:540px;">
       <button id="family-chat-btn" class="tone-btn" style="flex:1;background:#0088cc;border-color:#7dd3fc;" onclick="openFamilyBulletin()">✈️ Family Chat</button>
       <button id="family-manage-members-btn" class="tone-btn" style="flex:1;background:#0f766e;border-color:#5eead4;color:#fff;display:none;" onclick="openFamilyMembersModal()">👥 Family</button>
@@ -743,14 +755,14 @@
     </div>
   </div>
 
-  <script type="module" src="nana-core.js?v=2.9.41"></script>
-  <script type="module" src="nana-settings.js?v=2.9.41"></script>
-  <script type="module" src="nana-chat.js?v=2.9.41"></script>
-  <script type="module" src="nana-video.js?v=2.9.41"></script>
-  <script type="module" src="nana-popups.js?v=2.9.41"></script>
-  <script type="module" src="nana-telemetry.js?v=2.9.41"></script>
-  <script type="module" src="nana-members.js?v=2.9.41"></script>
-  <script type="module" src="app.js?v=2.9.41"></script>
-  <script type="module" src="nana-pwa.js?v=2.9.41"></script>
+  <script type="module" src="nana-core.js?v=2.9.43"></script>
+  <script type="module" src="nana-settings.js?v=2.9.43"></script>
+  <script type="module" src="nana-chat.js?v=2.9.43"></script>
+  <script type="module" src="nana-video.js?v=2.9.43"></script>
+  <script type="module" src="nana-popups.js?v=2.9.43"></script>
+  <script type="module" src="nana-telemetry.js?v=2.9.43"></script>
+  <script type="module" src="nana-members.js?v=2.9.43"></script>
+  <script type="module" src="app.js?v=2.9.43"></script>
+  <script type="module" src="nana-pwa.js?v=2.9.43"></script>
 </body>
 </html>

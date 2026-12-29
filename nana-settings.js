@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.41";
+} from "./nana-core.js?v=2.9.43";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -432,10 +432,8 @@ const fmtDelay = (sec) => {
           </div>
         </div>
         <div class="settings-card">
-          <div class="settings-label"><span>🕷️ Patience (Spider Solitaire) Controls</span><span class="lbl-patience-summary" style="color:#4ade80;font-size:0.9rem;">Auto-Unlock</span></div>
-          <div class="settings-sub" style="margin-bottom:6px;">Keeps Nana's New Game screen simple. In Auto-Unlock mode, she starts on 1 Suit (Easy) and unlocks 2 Suits after 2 wins (and 4 Suits after 2 wins on 2 Suits).</div>
-          <div class="settings-sub" style="margin-bottom:4px;">Difficulty Availability on Nana's Tablet:</div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('patienceUnlockMode', [['auto','🏆 Auto-Unlock'],['1_only','♠ 1 Suit Only'],['all','🔓 All Unlocked']])}</div>
+          <div class="settings-label"><span>🕷️ Patience (Spider Solitaire) Controls</span><span class="lbl-patience-summary" style="color:#4ade80;font-size:0.9rem;">1 Suit</span></div>
+          <div class="settings-sub" style="margin-bottom:6px;">Nana always plays the easy 1 Suit game, and every new deal is checked first so it can be finished.</div>
           <div class="settings-sub" style="margin-bottom:4px;">Dealing &amp; Hint Assistance:</div>
           <div class="opt-row" style="margin-bottom:6px;">
             ${optBtns('patienceRelaxedDeal', [[true,'🃏 Easy Dealing ON'],[false,'🏛️ Classic Deal']])}
@@ -1037,12 +1035,10 @@ export function refreshSettingsUI() {
     e.innerText = restOn ? `ON • ${restWhen} • ${restThr}×/${restWin}m` : 'Off';
     e.style.color = restOn ? '#4ade80' : '#94a3b8';
   });
-  const patModeMap = { auto: 'Auto-Unlock', '1_only': '1 Suit Only', all: 'All Unlocked' };
-  const patModeTxt = patModeMap[settings.patienceUnlockMode || '1_only'] || '1 Suit Only';
   const patDealTxt = settings.patienceRelaxedDeal !== false ? 'Easy Deal' : 'Classic Deal';
   const patHintTxt = settings.patienceAutoHint !== false ? 'Auto-Hint ON' : 'Hint Manual';
   document.querySelectorAll('.lbl-patience-summary').forEach(e => {
-    e.innerText = `${patModeTxt} • ${patDealTxt} • ${patHintTxt}`;
+    e.innerText = `1 Suit • ${patDealTxt} • ${patHintTxt}`;
     e.style.color = '#4ade80';
   });
 

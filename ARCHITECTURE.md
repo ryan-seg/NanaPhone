@@ -25,7 +25,7 @@ Rule: modules never import each other except via `nana-core.js`. They talk throu
 - `askNana(type, question, askedBy, extra)` – the only way to show a Yes/No pop-up.
 
 ## Firebase paths (`portals/<node>/…`)
-`callState` · `callHistory` · `presence` · `bulletin` · `settings` · `missedCalls` · `connectedMembers` · `hiddenContacts` · `callSchedules` · `entertainment` (radio on/off) · `videoStream` (queue, currentIndex, state, savedTimes, viewCounts) · `quickQuestion` · `questionHistory` · `commands/reloadAt` · `callBeat` (heartbeat while in a call) · `callDiag/<nana|member>` (last 30 call events per device, for debugging)
+`callState` · `callHistory` · `presence` · `bulletin` · `settings` · `missedCalls` (family → Nana) · `nanaCallAttempts/<member>` (Nana → family calls nobody answered; last 30, cleared when they next speak) · `connectedMembers` · `hiddenContacts` · `callSchedules` · `entertainment` (radio on/off) · `videoStream` (queue, currentIndex, state, savedTimes, viewCounts) · `quickQuestion` · `questionHistory` · `commands/reloadAt` · `callBeat` (heartbeat while in a call) · `callQuality` (one sound summary per call from each device, 14 days) · `dailyUsage/<day>/issues` (daily counts for the weekly trend) · `callDiag/<nana|member>` (last 30 call events per device, for debugging)
 
 ## Call state machine (`callState.status`)
 `idle` → `calling_family` (Nana dials; Telegram rings family) → `connected` (family taps Answer link)

@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast } from "./nana-core.js?v=2.9.41";
+import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast } from "./nana-core.js?v=2.9.43";
 
 const {
   SERVICE_TOKEN, PORTAL_NODE_ID, GOOGLE_SCRIPT_URL,
@@ -179,7 +179,7 @@ async function evaluateScheduledPopupsOnNana() {
   if (!settings.periodicPopupsEnabled || NanaCore.isCurrentlyInNightWindow?.()) return;
   if (state.callSnap?.status && state.callSnap.status !== 'idle') return;
   if (activeQuestionData?.status === 'pending') return;
-  if ($('nana-question-modal')?.style.display === 'flex' || $('confirm-modal')?.style.display === 'flex') return;
+  if ($('nana-question-modal')?.style.display === 'flex' || $('confirm-modal')?.style.display === 'flex' || $('no-answer-modal')?.style.display === 'flex') return;
 
   const now = Date.now();
   if (now - lastAnyPeriodicPromptMs < 120000) return;
@@ -436,7 +436,7 @@ function getElementCenter(el) {
 
 function isGuidedStarBlockedNow() {
   if (state.currentState && state.currentState !== 'idle') return true;
-  if ($('confirm-modal')?.style.display === 'flex') return true;
+  if ($('confirm-modal')?.style.display === 'flex' || $('no-answer-modal')?.style.display === 'flex') return true;
   if ($('admin-pin-modal')?.style.display === 'flex') return true;
   if ($('care-home-staff-modal')?.style.display === 'flex') return true;
   return false;

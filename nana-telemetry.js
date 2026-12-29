@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.41";
+} from "./nana-core.js?v=2.9.43";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -1564,6 +1564,7 @@ hooks.renderTodaysCallsBanner = renderTodaysCallsBanner;
 
 onValue(query(refs.callHistory, limitToLast(60)), snap => {
   state.callHistorySnap = snap.val() || {};
+  hooks.renderNanaCallAttempts?.();
   renderTodaysCallsBanner();
   if (role === 'nana') hooks.renderContacts?.(state.connectedMemberIds);
   else updateFamilyPresenceBanner();
@@ -1929,6 +1930,8 @@ if (role === 'nana') {
   let pendingPatienceGames = 0;
   let pendingPatStats = { moves: 0, suits: 0, wins: 0, hints: 0, autoHints: 0, stuckTaps: 0 };
   let pendingPatLastBoard = null;
+  const pendingIssues = {};
+  NanaCore.countDailyIssue = (key) => { pendingIssues[key] = (pendingIssues[key] || 0) + 1; };
   let lastUsageTickMs = Date.now();
   let lastTrackedVideoTime = -1;
   let lastFlushMs = Date.now();
@@ -1943,6 +1946,7 @@ if (role === 'nana') {
       pendingPatStats = { moves: 0, suits: 0, wins: 0, hints: 0, autoHints: 0, stuckTaps: 0 };
       pendingPatLastBoard = null;
       Object.keys(pendingHourlyTouches).forEach(k => delete pendingHourlyTouches[k]);
+      Object.keys(pendingIssues).forEach(k => delete pendingIssues[k]);
       return;
     }
     const addV = Math.floor(pendingVideoSec);
@@ -1952,7 +1956,7 @@ if (role === 'nana') {
     const touchEntries = Object.entries(pendingHourlyTouches).filter(([, v]) => v > 0);
     const patSnap = { ...pendingPatStats };
     const hasPatStats = Object.values(patSnap).some(v => v > 0) || !!pendingPatLastBoard;
-    if (addV <= 0 && addR <= 0 && addP <= 0 && addG <= 0 && !touchEntries.length && !hasPatStats) return;
+    if (addV <= 0 && addR <= 0 && addP <= 0 && addG <= 0 && !touchEntries.length && !hasPatStats && !Object.keys(pendingIssues).length) return;
     pendingVideoSec -= addV;
     pendingRadioSec -= addR;
     pendingPatienceSec -= addP;
@@ -1962,6 +1966,8 @@ if (role === 'nana') {
     pendingPatLastBoard = null;
     const touchSnapshot = Object.fromEntries(touchEntries);
     touchEntries.forEach(([k]) => delete pendingHourlyTouches[k]);
+    const issueSnapshot = { ...pendingIssues };
+    Object.keys(issueSnapshot).forEach(k => delete pendingIssues[k]);
     const dayKey = getUsageDateKey();
     runTransaction(refs.dailyUsage, current => {
       const next = (current && typeof current === 'object') ? { ...current } : {};
@@ -1987,6 +1993,8 @@ if (role === 'nana') {
         patienceGames: (Number(curDay.patienceGames) || 0) + addG,
         hourlyTouches: mergedHourly,
         patienceStats: mergedPs,
+        // Always written, so a trouble-free day still counts as a recorded day in the weekly trend
+        issues: Object.entries(issueSnapshot).reduce((acc, [k, v]) => ({ ...acc, [k]: (Number(acc[k]) || 0) + v }), { recorded: 1, ...(curDay.issues || {}) }),
         updatedAt: Date.now()
       };
       // Keep most recent 30 days
@@ -2002,6 +2010,7 @@ if (role === 'nana') {
       pendingPatienceGames += addG;
       Object.keys(patSnap).forEach(k => { pendingPatStats[k] += patSnap[k]; });
       if (patBoardSnap && !pendingPatLastBoard) pendingPatLastBoard = patBoardSnap;
+      Object.entries(issueSnapshot).forEach(([k, v]) => { pendingIssues[k] = (pendingIssues[k] || 0) + v; });
       Object.entries(touchSnapshot).forEach(([k, v]) => {
         pendingHourlyTouches[k] = (pendingHourlyTouches[k] || 0) + v;
       });
@@ -2021,6 +2030,7 @@ if (role === 'nana') {
     else if (type === 'hint') pendingPatStats.hints += 1;
     else if (type === 'auto_hint') pendingPatStats.autoHints += 1;
     else if (type === 'stuck_tap') pendingPatStats.stuckTaps += 1;
+    else if (type === 'stuck_screen') logDiagEvent('game', 'pat_stuck', `${meta.completed || 0}/8 done after ${meta.moves || 0} moves`);
     if (meta && typeof meta === 'object') {
       pendingPatLastBoard = {
         suitsCount: Number(meta.suitsCount) || 1,
@@ -2128,6 +2138,8 @@ export function logUxFriction(kind, detail, extra = {}) {
   lastUxWriteMs = now;
   lastUxDedupKey = dedupKey;
   lastUxDedupMs = now;
+  if (['dead_tap', 'rage_tap', 'touch_cancel', 'guard_reject'].includes(cleanKind) && extra.worked !== true) NanaCore.countDailyIssue?.('missedTaps');
+  if (cleanKind === 'call_friction') NanaCore.countDailyIssue?.('stuck');
 
   const payload = stripUndefinedShallow({
     ts: now,
@@ -2155,7 +2167,7 @@ if (role === 'nana') {
   };
 
   const getTopmostUxScopeRoot = () => {
-    const modalIds = ['nana-voice-record-overlay', 'nana-reply-chooser-overlay', 'confirm-modal', 'nana-question-modal', 'chat-photo-browser-overlay', 'care-home-staff-modal', 'bulletin-modal'];
+    const modalIds = ['nana-voice-record-overlay', 'nana-reply-chooser-overlay', 'confirm-modal', 'no-answer-modal', 'nana-question-modal', 'chat-photo-browser-overlay', 'care-home-staff-modal', 'bulletin-modal'];
     for (const id of modalIds) {
       const m = $(id);
       if (m && getComputedStyle(m).display !== 'none') return m;
@@ -2194,6 +2206,13 @@ if (role === 'nana') {
     return best;
   };
 
+  // Plain onclick buttons: note that the tap did something (touch-bound controls note it themselves)
+  window.addEventListener('click', (e) => {
+    const el = e.target?.closest?.(INTERACTIVE_UX_SEL);
+    if (el && !el._featherCleanup && !el.onpointerdown && !el.matches('.cpb-stage')) state.lastTapHandledMs = Date.now();
+  }, { capture: true, passive: true });
+  const didTapWork = (startTs) => state.lastTapHandledMs >= startTs && lastGuardRejectMs < startTs;
+
   let uxStart = null;
   const recentTaps = [];
   let lastRageLogMs = 0;
@@ -2223,6 +2242,7 @@ if (role === 'nana') {
     if (interactive.closest('#bulletin-posts-container')) return;
     const lbl = (interactive.innerText || interactive.id || describeElementBrief(interactive)).replace(/\s+/g, ' ').trim().slice(0, 28);
     logUxFriction('touch_cancel', `Touch cancelled on "${lbl}"`, {
+      worked: didTapWork(start.ts),
       touchMs: Date.now() - start.ts,
       targetEl: describeElementBrief(interactive),
       pointerType: start.pointerType
@@ -2250,7 +2270,9 @@ if (role === 'nana') {
     const interactive = start.target?.closest?.(INTERACTIVE_UX_SEL);
 
     // 1. Rage tap detection (3+ taps within 2s & 90px)
-    recentTaps.push({ ts: now, x: e.clientX, y: e.clientY });
+    const tap = { ts: now, x: e.clientX, y: e.clientY, worked: false };
+    recentTaps.push(tap);
+    setTimeout(() => { tap.worked = didTapWork(start.ts); }, 80); // after the button's own handlers have run
     while (recentTaps.length && (now - recentTaps[0].ts > 2000)) recentTaps.shift();
     const cluster = recentTaps.filter(t => Math.hypot(t.x - e.clientX, t.y - e.clientY) <= 90);
     if (cluster.length >= 3 && (now - lastRageLogMs > 3000)) {
@@ -2262,15 +2284,22 @@ if (role === 'nana') {
       const isIntentionalRepeatKey = /^(⌫\s*(delete|word)|space\s*bar)$/i.test(lbl);
       if (isIntentionalRepeatKey) return;
       const afterGuardReject = (now - lastGuardRejectMs) <= 5000;
-      logUxFriction('rage_tap', `${cluster.length} rapid taps on/near "${lbl}"${afterGuardReject ? ' [after guard]' : ''}`, {
-        count: cluster.length,
-        afterGuardReject,
-        xPct,
-        yPct,
-        touchMs,
-        targetEl: describeElementBrief(interactive || start.target),
-        pointerType: start.pointerType
-      });
+      const screen = getNanaCurrentScreenState();
+      setTimeout(() => {
+        const tapsWorked = cluster.filter(t => t.worked).length;
+        logUxFriction('rage_tap', `${cluster.length} rapid taps on/near "${lbl}"${afterGuardReject ? ' [after guard]' : ''}`, {
+          screen,
+          count: cluster.length,
+          tapsWorked,
+          worked: tapsWorked === cluster.length,
+          afterGuardReject,
+          xPct,
+          yPct,
+          touchMs,
+          targetEl: describeElementBrief(interactive || start.target),
+          pointerType: start.pointerType
+        });
+      }, 120);
       return;
     }
 
@@ -2377,8 +2406,16 @@ function getSortedUxFrictionEntries() {
     .sort((a, b) => (Number(b[1].ts) || 0) - (Number(a[1].ts) || 0));
 }
 
+function describeTapOutcome(v) {
+  if (v.tapsWorked != null) return `${v.tapsWorked} of ${v.count} taps worked`;
+  if (v.worked != null) return v.worked ? 'tap still worked' : 'tap did nothing';
+  return '';
+}
+
 function formatUxEventExtras(v) {
   const extras = [];
+  const outcome = describeTapOutcome(v);
+  if (outcome) extras.push(outcome);
   if (v.xPct != null && v.yPct != null) extras.push(`pos=${v.xPct}%,${v.yPct}%`);
   if (v.touchMs != null) extras.push(`hold=${v.touchMs}ms`);
   if (v.gapMs != null) extras.push(`gap=${v.gapMs}ms${v.minGapMs ? `<${v.minGapMs}ms` : ''}`);
@@ -2412,6 +2449,7 @@ function buildUxFrictionReviewReport(entries) {
   entries.forEach(([, v]) => {
     const k = v.kind || 'other';
     countsByKind[k] = (countsByKind[k] || 0) + 1;
+    if (v.worked === true) return;
     const hKey = `[${k}] (${v.screen || 'Unknown'}) ${normalizeHotspotDetail(k, v.detail)}`;
     hotspotMap.set(hKey, (hotspotMap.get(hKey) || 0) + 1);
   });
@@ -2438,7 +2476,7 @@ function buildUxFrictionReviewReport(entries) {
   lines.push(`Summary (${entries.length} events): ${summaryParts.length ? summaryParts.join(', ') : 'None'}`);
 
   if (topHotspots.length) {
-    lines.push(``, `Top Recurring Friction Hotspots:`);
+    lines.push(``, `Top Recurring Friction Hotspots (taps that still worked are left out):`);
     topHotspots.forEach(([label, cnt], idx) => {
       lines.push(`  ${idx + 1}. (${cnt}x) ${label}`);
     });
@@ -2722,9 +2760,14 @@ export function logDiagEvent(cat, ev, detail = '', extra = {}) {
     if (now - lastDiagNavWriteMs < 400) return;
     lastDiagNavWriteMs = now;
   } else {
-    if (now - lastDiagWriteMs < 250) return;
+    // Call and struggle events often come in pairs (e.g. a call plus "rapid retry"), so never drop the second one
+    if (cCat !== 'call' && cCat !== 'struggle' && now - lastDiagWriteMs < 250) return;
     lastDiagWriteMs = now;
   }
+
+  if (cCat === 'call' && cEv.startsWith('out_')) NanaCore.countDailyIssue?.('unansweredCalls');
+  if (cCat === 'struggle' || cEv === 'pat_stuck') NanaCore.countDailyIssue?.('stuck');
+  if (cCat === 'chat' && /^voice_(blocked|unheard|failed)$/.test(cEv)) NanaCore.countDailyIssue?.('voiceProblems');
 
   lastDiagDedupKey = dedupKey;
   lastDiagDedupMs = now;
@@ -2815,6 +2858,43 @@ function getFiltered48hEntries(snapObj) {
     .sort((a, b) => Number(b[1].ts || 0) - Number(a[1].ts || 0));
 }
 
+function buildWeeklyTrendLines() {
+  const usage = state.dailyUsageSnap || {};
+  const shiftDay = (dayKey, n) => {
+    const d = new Date(`${dayKey}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - n);
+    return d.toISOString().slice(0, 10);
+  };
+  const today = getUsageDateKey();
+  // Whole days only: today is still filling up, so it would always look like an improvement
+  const week = (from) => Array.from({ length: 7 }, (_, i) => usage[shiftDay(today, from + i)]?.issues).filter(Boolean);
+  const thisWeek = week(1), lastWeek = week(8);
+  if (!thisWeek.length) return ['  Not enough days recorded yet (the first full day appears tomorrow)'];
+  const perDay = (days, key) => days.reduce((sum, d) => sum + (Number(d[key]) || 0), 0) / days.length;
+  const lines = [['missedTaps', 'Missed taps'], ['unansweredCalls', "Nana's unanswered calls"], ['stuck', 'Stuck moments'], ['voiceProblems', 'Voice messages not sent']].map(([key, label]) => {
+    const now = perDay(thisWeek, key);
+    if (!lastWeek.length) return `  ${label}: ${now.toFixed(1)} a day`;
+    const before = perDay(lastWeek, key);
+    const verdict = Math.abs(now - before) < 0.05 ? 'same' : (now < before ? 'better' : 'worse');
+    return `  ${label}: ${now.toFixed(1)} a day, was ${before.toFixed(1)} (${verdict})`;
+  });
+  lines.push(`  Based on ${thisWeek.length} of the last 7 full days${lastWeek.length ? ` and ${lastWeek.length} of the 7 before` : '; no earlier week to compare yet'}`);
+  return lines;
+}
+
+function buildCallQualityLines() {
+  const entries = getFiltered48hEntries(state.callQualitySnap);
+  if (!entries.length) return ['  (No calls measured yet)'];
+  const pct = v => v == null ? '?' : `${((v > 1 ? v / 100 : v) * 100).toFixed(1)}%`;
+  const ms = v => v == null ? '?' : `${Math.round(v < 10 ? v * 1000 : v)}ms`;
+  return entries.slice(0, 20).map(([, q]) => {
+    const t = new Date(Number(q.ts)).toLocaleString('en-GB', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+    const who = q.device === 'nana' ? `Nana's tablet (call with ${q.member})` : `${q.member}'s phone`;
+    const mic = q.micAvg == null ? 'mic not measured' : `mic avg ${q.micAvg} peak ${q.micPeak}, quiet ${q.micQuietPct}%`;
+    return `  [${t}] ${who}, ${q.durSec}s: ${q.drops || 0} drops, ${q.wobbles || 0} wobbles | sound lost sending ${pct(q.sendLoss)} (worst ${pct(q.sendLossMax)}), receiving ${pct(q.recvLoss)} (worst ${pct(q.recvLossMax)}) | delay ${ms(q.rtt)}, jitter ${ms(q.jitter)}, sound ${q.audioBps == null ? '?' : Math.round(q.audioBps / 1000)}kbps | ${mic} | noise cancel on ${q.ncPct ?? '?'}%${q.ncFailed ? ` (failed ${q.ncFailed}x)` : ''}, voice filter on ${q.vfPct ?? '?'}%`;
+  });
+}
+
 function build48hDiagnosticReport() {
   const nowStr = new Date().toLocaleString('en-GB', { hour12: false });
   const p = state.presenceSnap || {};
@@ -2838,18 +2918,35 @@ function build48hDiagnosticReport() {
   const vidPlays = countEv('media', 'vid_play') || diagEntries.filter(([, v]) => v.cat === 'nav' && v.det === 'video_playing').length;
   const vidStops = countEv('media', 'vid_stop');
   const radioOns = countEv('media', 'radio_on') || diagEntries.filter(([, v]) => v.cat === 'nav' && v.det === 'radio').length;
+  const patUsage = Object.keys(state.dailyUsageSnap || {}).sort().slice(-2).map(day => {
+    const d = state.dailyUsageSnap[day] || {};
+    const ps = d.patienceStats || {};
+    const n = k => Number(ps[k]) || 0;
+    const board = ps.lastBoard ? `, last board ${ps.lastBoard.completed || 0}/8 done after ${ps.lastBoard.moves || 0} moves` : '';
+    return `  Patience ${day}: ${Math.round((Number(d.patienceSec) || 0) / 60)} min, ${Number(d.patienceGames) || 0} games, ${n('wins')} wins, ${n('moves')} moves, ${n('suits')} suits, ${n('hints')} hints asked + ${n('autoHints')} auto, ${n('stuckTaps')} covered-card taps${board}`;
+  });
+  const patStuck = countEv('game', 'pat_stuck');
+  const callEndLine = ['no_answer', 'declined', 'cancelled'].map(k => {
+    const evs = diagEntries.filter(([, v]) => v.cat === 'call' && v.ev === `out_${k}`);
+    const avg = evs.length ? Math.round(evs.reduce((s, [, v]) => s + (Number(v.dur) || 0), 0) / evs.length) : 0;
+    return `${evs.length} ${k === 'cancelled' ? 'cancelled by Nana' : k.replace('_', ' ')}${evs.length ? ` (avg ${avg}s)` : ''}`;
+  }).join(', ');
   const patienceStarts = countEv('game', 'new_game') || diagEntries.filter(([, v]) => v.cat === 'nav' && v.det === 'patience').length;
 
   const lines = [
     `=== NanaPhone 48-Hour Tablet Diagnostic & Usage Report ===`,
     `Generated: ${nowStr} | Portal Version: v${CONFIG.appVersion}`,
     `Tablet Status: ${p.online ? 'Online' : 'Offline'} | Screen: ${p.currentScreen || 'Unknown'} | Battery: ${p.batteryLevel != null ? `${p.batteryLevel}% (${p.isCharging ? 'Charging' : 'Unplugged'})` : 'Unknown'} | LowPower: ${p.lowPowerMode ? 'ON' : 'OFF'}`,
-    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 6}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}`,
+    `Key UX Settings: entryMode=${settings.nanaMessageEntryMode || 'choice'}, kbLayout=${settings.keyboardLayout || 'qwerty'}, kbTimeout=${settings.keyboardTimeoutSec ?? 60}s, keyGuard=${settings.keyGuardMs ?? 160}ms, voiceSilence=${settings.voiceAutoSendSilenceSec ?? 6}s, voiceNoSpeech=${settings.voiceNoSpeechCancelSec ?? 15}s, voiceTvGuard=${settings.voiceTvGuardMode || 'normal'}, noiseSupp=${settings.voiceNoiseSuppression !== false}, callNoiseCancel=${settings.callNoiseCancellation !== false}, callVoiceFilter=${settings.callVoiceFilter !== false}`,
     ``,
     `--- 48h Usage Summary ---`,
     `  Calls: ${callOut} outgoing, ${callAns} answered, ${callMiss} missed${callEnds.length ? ` (avg ${avgCallSec}s)` : ''}`,
+    `  Nana's unanswered calls: ${callEndLine}`,
     `  Family Chat: ${chatOpens} opens, ${msgTextSent} text sent, ${msgVoiceSent} voice sent, ${photosOpened} photo/video browser opens`,
-    `  Entertainment: ${vidPlays} video starts (${vidStops} stops), ${radioOns} radio starts, ${patienceStarts} Patience games`
+    `  Voice messages: ${msgVoiceSent} sent, ${countEv('chat', 'voice_cancelled')} cancelled, ${countEv('chat', 'voice_unheard')} no voice heard, ${countEv('chat', 'voice_blocked')} blocked as too quiet or short, ${countEv('chat', 'voice_failed')} failed`,
+    `  Entertainment: ${vidPlays} video starts (${vidStops} stops), ${radioOns} radio starts, ${patienceStarts} Patience games`,
+    ...patUsage,
+    ...(patStuck ? [`  Patience stuck screens shown: ${patStuck}`] : [])
   ];
 
   // Screen visits breakdown
@@ -2860,6 +2957,9 @@ function build48hDiagnosticReport() {
   });
   const screenSummary = Object.entries(screenCounts).sort((a, b) => b[1] - a[1]).map(([s, c]) => `${s}=${c}`).join(', ');
   if (screenSummary) lines.push(`  Screens visited: ${screenSummary}`);
+
+  lines.push(``, `--- Weekly Trend ---`, ...buildWeeklyTrendLines());
+  lines.push(``, `--- Call Sound Quality (48h, one line per device per call) ---`, ...buildCallQualityLines());
 
   const batt = analyzeBatteryDiagSamples(diagEntries);
   lines.push(``, `--- 48h Battery & Charging Analysis ---`);
@@ -2889,6 +2989,7 @@ function build48hDiagnosticReport() {
   // Top UX friction hotspots in last 48h
   const hotspotMap = new Map();
   uxEntries.forEach(([, v]) => {
+    if (v.worked === true) return;
     const k = v.kind || 'other';
     const rawDet = String(v.detail || '');
     const normDet = k === 'rage_tap'
@@ -2899,7 +3000,7 @@ function build48hDiagnosticReport() {
   });
   const topHotspots = Array.from(hotspotMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 8);
   if (topHotspots.length) {
-    lines.push(`  Top UX Friction Hotspots (48h):`);
+    lines.push(`  Top UX Friction Hotspots (48h, leaving out ${uxEntries.filter(([, v]) => v.worked === true).length} taps that still worked):`);
     topHotspots.forEach(([label, cnt], idx) => lines.push(`    ${idx + 1}. (${cnt}x) ${label}`));
   }
 
@@ -2936,7 +3037,7 @@ function build48hDiagnosticReport() {
       ts: Number(v.ts || 0),
       tag: `UX:${v.kind || 'info'}`,
       scr: v.screen || '',
-      det: v.detail || '',
+      det: `${v.detail || ''}${describeTapOutcome(v) ? ` (${describeTapOutcome(v)})` : ''}`,
       dur: null
     }))
   ].sort((a, b) => b.ts - a.ts).slice(0, 180);
@@ -2989,6 +3090,8 @@ window.download48hDiagReport = (fmt = 'txt') => {
       portalVersion: CONFIG.appVersion,
       tabletStatus: state.presenceSnap || {},
       videoIssues: Object.values(state.videoIssuesSnap || {}),
+      dailyUsage: state.dailyUsageSnap || {},
+      callQuality: getFiltered48hEntries(state.callQualitySnap).map(([, v]) => v),
       diagEvents: diagEntries.map(([, v]) => v),
       uxFrictionEvents: uxEntries.map(([, v]) => v)
     }, null, 2);
@@ -3015,11 +3118,18 @@ window.download48hDiagReport = (fmt = 'txt') => {
 window.clear48hDiagLog = async () => {
   if (!isAdminFamilyMember) return;
   try {
-    await remove(refs.diagLog);
+    await Promise.all([remove(refs.diagLog), remove(refs.callQuality)]);
+    state.callQualitySnap = {};
     state.diagLogSnap = {};
     renderRyan48hDiagCard();
   } catch (_) {}
 };
+
+function pruneOldCallQuality(snapObj) {
+  const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  const old = Object.entries(snapObj).filter(([, v]) => !(Number(v?.ts) >= cutoff));
+  if (old.length) update(refs.callQuality, Object.fromEntries(old.map(([k]) => [k, null]))).catch(() => {});
+}
 
 let lastPruneDiagMs = 0;
 function pruneOldDiagEntriesIfNeeded(snapObj) {
@@ -3262,6 +3372,10 @@ if (role === 'family') {
       pruneOldUxFrictionEntriesIfNeeded(state.uxFrictionSnap);
       renderRyanUxFrictionAndHelper();
       renderRyan48hDiagCard();
+    });
+    onValue(refs.callQuality, snap => {
+      state.callQualitySnap = snap.val() || {};
+      pruneOldCallQuality(state.callQualitySnap);
     });
     onValue(query(refs.diagLog, limitToLast(DIAG_LOG_LIMIT)), snap => {
       state.diagLogSnap = snap.val() || {};

@@ -362,6 +362,27 @@ export function findBestHintMove(tableau) {
   return best;
 }
 
+// Plays a copy of the game by the hints alone; true if that finishes it
+export function canHintsFinishGame(gs, relaxedDeal = true) {
+  const sim = cloneGameState(gs);
+  for (let step = 0; step < 600; step++) {
+    if (sim.completed.length >= 8) return true;
+    const hint = findBestHintMove(sim.tableau);
+    if (hint) applyMove(sim, hint.srcCol, hint.cardIdx, hint.dstCol);
+    else if (!applyDealRow(sim, relaxedDeal).ok) return false;
+  }
+  return false;
+}
+
+// About 1 random 1-suit deal in 4 dead-ends even when every hint is followed, so redeal until one can be finished
+export function createFinishableGameState(suitsCount = 1, relaxedDeal = true, rng = Math.random) {
+  let gs = createInitialGameState(suitsCount, rng);
+  for (let tries = 1; gs.suitsCount === 1 && tries < 25 && !canHintsFinishGame(gs, relaxedDeal); tries++) {
+    gs = createInitialGameState(suitsCount, rng);
+  }
+  return gs;
+}
+
 export function canAutoFinishGame(gs) {
   if (!gs || !Array.isArray(gs.tableau) || gs.stock.length > 0 || gs.completed.length >= 8) return false;
   for (let colIdx = 0; colIdx < 10; colIdx++) {
@@ -634,6 +655,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   let pendingNewSuits = unlockMode === '1_only' ? 1 : opts.defaultSuits;
   let gameState = null;
   let undoStack = [];
+  let lastWinnableState = null;
   let isAnimating = false;
   let activeHint = null;
   let activeDealHint = false;
@@ -650,6 +672,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   let adaptiveDirtyCount = 0;
   let activePlaySinceMoveSec = 0;
   let failedAttemptsSinceMove = 0;
+  let coveredTapsSinceMove = 0;
   let autoHintShownForCurrentMove = false;
   let lastPlayerTouchMs = Date.now();
   let autoHintInterval = null;
@@ -721,14 +744,11 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       <div class="ss-top-left">
         <button type="button" class="ss-exit-btn${opts.onExit ? ' visible' : ''}" data-ss="exit">⬅️ Back Home</button>
         <div class="ss-title">🕷️ Spider Solitaire</div>
-        <span class="ss-mode-pill" data-ss="mode-pill">1 Suit • Easy</span>
         <button type="button" class="ss-icon-btn" data-ss="sound-btn" title="Toggle Card Sounds" aria-label="Toggle Card Sounds">🔊 Sound ON</button>
       </div>
       <div class="ss-top-right">
         <div class="ss-stat-group">
-          <div class="ss-stat"><span class="ss-stat-lbl">Suits</span><span class="ss-stat-val" data-ss="suits-val">0/8</span></div>
-          <div class="ss-stat"><span class="ss-stat-lbl">Moves</span><span class="ss-stat-val" data-ss="moves-val">0</span></div>
-          <div class="ss-stat"><span class="ss-stat-lbl">Score</span><span class="ss-stat-val" data-ss="score-val">500</span></div>
+          <div class="ss-stat ss-stat-val" data-ss="suits-val">0 of 8 done</div>
         </div>
       </div>
     </header>
@@ -804,6 +824,18 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       </div>
     </div>
 
+    <div class="ss-modal-backdrop" data-ss="stuck-modal">
+      <div class="ss-modal-card">
+        <h2 class="ss-modal-title">This one's tricky</h2>
+        <p class="ss-modal-sub">Would you like to go back to a better spot, or start a fresh game?</p>
+        <div class="ss-stuck-actions">
+          <button type="button" class="ss-btn ss-btn-new" data-ss="stuck-back">↩️ Go Back to a Better Spot</button>
+          <button type="button" class="ss-btn ss-btn-undo" data-ss="stuck-fresh">🃏 Fresh Game</button>
+          <button type="button" class="ss-btn ss-btn-confirm-new ss-stuck-close" data-ss="stuck-close">Keep Looking</button>
+        </div>
+      </div>
+    </div>
+
     <div class="ss-modal-backdrop" data-ss="win-modal">
       <div class="ss-modal-card">
         <h2 class="ss-modal-title">🎉 Well Done!</h2>
@@ -835,10 +867,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   const newBtn         = q('new-btn');
   const exitBtn        = q('exit');
   const soundBtn       = q('sound-btn');
-  const modePill       = q('mode-pill');
   const suitsVal       = q('suits-val');
-  const movesVal       = q('moves-val');
-  const scoreVal       = q('score-val');
   const toastEl        = q('toast');
   const hintArrowSvg   = q('hint-arrow');
   const flightLayer    = q('flight-layer');
@@ -847,6 +876,9 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   const newModal        = q('new-modal');
   const newConfirmModal = q('new-confirm-modal');
   const winModal        = q('win-modal');
+  const stuckModal      = q('stuck-modal');
+  const stuckBackBtn    = q('stuck-back');
+  let stuckOpenedAtMs = 0;
   const winSummary     = q('win-summary');
   const relaxedToggleBtn  = q('relaxed-toggle');
   const autoHintToggleBtn = q('autohint-toggle');
@@ -872,7 +904,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   function isActivelyPlayingBoardNow() {
     if (destroyed || !gameState || gameState.completed.length >= 8) return false;
     if (isAnimating || gesture?.isDragging) return false;
-    if (newModal.classList.contains('open') || newConfirmModal?.classList.contains('open') || winModal.classList.contains('open')) return false;
+    if (newModal.classList.contains('open') || newConfirmModal?.classList.contains('open') || stuckModal.classList.contains('open') || winModal.classList.contains('open')) return false;
     if (document.visibilityState !== 'visible') return false;
     if (document.body.classList.contains('screen-dimmed')) return false;
     if (root.offsetParent === null) return false;
@@ -997,7 +1029,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     const x1 = sr.left + sr.width * 0.82;
     const y1 = sr.top + Math.min(20, sr.height * 0.18);
     const x2 = dr.left + dr.width * 0.5;
-    const y2 = dr.top + Math.min(44, dr.height * 0.42);
+    // Stop just above a destination card so its number stays readable; point inside an empty space
+    const y2 = dstCards.length > 0 ? dr.top - 4 : dr.top + Math.min(44, dr.height * 0.42);
 
     const dx = Math.abs(x2 - x1);
     const archLift = Math.min(110, Math.max(46, dx * 0.22));
@@ -1087,7 +1120,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     });
     stockBtn.classList.add('is-hint-deal');
     drawHintArrowForDeal();
-    showToast('No moves left — ready for new cards?', 0, () => handleDealClick(), '🃏 Deal 10 Cards');
+    showToast('Ready for some new cards?', 0, () => handleDealClick(), '🃏 Deal 10 Cards');
     toastEl.classList.add('is-deal-prompt');
   }
 
@@ -1176,9 +1209,12 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   }
 
   function saveToStorage() {
-    if (!opts.persist || !gameState) return;
+    if (!gameState) return;
+    if (canHintsFinishGame(gameState, relaxedDeal)) lastWinnableState = cloneGameState(gameState);
+    if (!opts.persist) return;
     const basePayload = {
       gameState,
+      lastWinnableState,
       relaxedDeal,
       autoHintEnabled,
       winsBySuits,
@@ -1210,6 +1246,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
         return false;
       }
       gameState = parsed.gameState;
+      const good = parsed.lastWinnableState;
+      lastWinnableState = Array.isArray(good?.tableau) && good.startedAt === gameState.startedAt ? good : null;
       // Defensive recovery: extract any completed K->A run if saved mid-animation
       extractCompletedRuns(gameState);
       if (!opts.simpleModal) {
@@ -1457,14 +1495,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   }
 
   function renderHeaderAndDock() {
-    const modeLabel = gameState.suitsCount === 4
-      ? '4 Suits • Classic'
-      : gameState.suitsCount === 2 ? '2 Suits • Medium' : '1 Suit • Easy';
-    modePill.textContent = modeLabel;
-    modePill.classList.toggle('is-static', unlockMode === '1_only');
-    suitsVal.textContent = `${gameState.completed.length}/8`;
-    movesVal.textContent = String(gameState.moves);
-    scoreVal.textContent = String(gameState.score);
+    suitsVal.textContent = `${gameState.completed.length} of 8 done`;
     undoBtn.disabled = undoStack.length === 0;
     if (autoBtn) {
       autoBtn.style.display = canAutoFinishGame(gameState) ? 'inline-flex' : 'none';
@@ -1706,6 +1737,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     if (!canDropStackOnColumn(gameState.tableau, srcCol, cardIdx, dstCol)) return false;
 
     recordSuccessfulMoveForAutoHint();
+    coveredTapsSinceMove = 0;
     clearHint();
     notifyActivity();
 
@@ -2147,6 +2179,9 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       });
       audio.playSoftThud();
       shakeCardEl(srcCol, cardIdx);
+      coveredTapsSinceMove += 1;
+      if (coveredTapsSinceMove >= 2 && !activeHint && !activeDealHint) handleHint(true);
+      else showToast('That card is covered. Try a white one', 2600);
       return;
     }
 
@@ -2290,7 +2325,45 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   }
 
   // --- HINT (CLEAR VISUAL ARROW + OPTIONAL BUTTON, NEVER STEALS CONTROL BY DEFAULT) ---
-  function handleHint() {
+  // Unprompted hints only offer the "tricky" screen; it opens straight away when she asks for help
+  function openStuckModal() {
+    notifyActivity();
+    clearHint();
+    stuckOpenedAtMs = Date.now();
+    stuckBackBtn.style.display = (lastWinnableState || undoStack.length) ? '' : 'none';
+    stuckModal.classList.add('open');
+    opts.onStatsEvent?.('stuck_screen', {
+      suitsCount: gameState.suitsCount,
+      completed: gameState.completed.length,
+      moves: gameState.moves,
+      dealsLeft: 0
+    });
+  }
+
+  // Rewind to the last position the hints can finish from (saved with the game, so it survives a page reload)
+  function goBackToFinishablePosition() {
+    if (isAnimating || (!lastWinnableState && !undoStack.length)) return;
+    const good = lastWinnableState;
+    if (good) {
+      const idx = undoStack.findIndex(u => u.moves === good.moves && u.stock.length === good.stock.length);
+      undoStack.length = Math.max(0, idx);
+      gameState = cloneGameState(good);
+    } else {
+      const idx = Math.max(0, undoStack.length - 5);
+      gameState = cloneGameState(undoStack[idx]);
+      undoStack.length = idx;
+    }
+    coveredTapsSinceMove = 0;
+    resetAutoHintClockOnly(false);
+    clearHint();
+    notifyActivity();
+    audio.playCardSlide();
+    renderBoard();
+    saveToStorage();
+    showToast("Back we go! Tap Hint if you'd like help", 5000);
+  }
+
+  function handleHint(unprompted = false) {
     if (isAnimating) return;
     clearHint();
     notifyActivity();
@@ -2310,7 +2383,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
         }
         showDealHint();
       } else {
-        showToast('No moves left — tap Undo or New Game', 0);
+        if (unprompted) showToast("This one's tricky", 0, openStuckModal, 'Help me');
+        else openStuckModal();
       }
       return;
     }
@@ -2386,9 +2460,11 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     newModal.classList.remove('open');
     newConfirmModal?.classList.remove('open');
     winModal.classList.remove('open');
-    gameState = createInitialGameState(effectiveSuits);
+    gameState = createFinishableGameState(effectiveSuits, relaxedDeal);
+    coveredTapsSinceMove = 0;
     pendingNewSuits = gameState.suitsCount;
     undoStack = [];
+    lastWinnableState = null;
     renderBoard();
     saveToStorage();
     audio.playCardSlide();
@@ -2436,10 +2512,6 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     handleHint();
   });
   autoBtn?.addEventListener('click', runAutoFinish);
-  modePill?.addEventListener('click', () => {
-    if (unlockMode === '1_only') return;
-    openNewGameModal();
-  });
   newBtn.addEventListener('click', openNewGameModal);
   q('new-cancel').addEventListener('click', () => newModal.classList.remove('open'));
   q('new-confirm').addEventListener('click', () => {
@@ -2452,6 +2524,13 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   });
   q('new-final-no')?.addEventListener('click', () => newConfirmModal?.classList.remove('open'));
   q('new-final-yes')?.addEventListener('click', () => startNewGame(pendingNewSuits));
+  [['stuck-back', goBackToFinishablePosition], ['stuck-fresh', () => startNewGame(gameState.suitsCount)], ['stuck-close', () => {}]].forEach(([name, action]) => {
+    q(name).addEventListener('click', () => {
+      if (Date.now() - stuckOpenedAtMs < 500) return;
+      stuckModal.classList.remove('open');
+      action();
+    });
+  });
   q('win-play-again').addEventListener('click', () => startNewGame(gameState.suitsCount));
   soundBtn.addEventListener('click', () => {
     audio.setEnabled(!audio.isEnabled());
@@ -2497,7 +2576,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
         moves: gameState.moves,
         dealsLeft: Math.floor(gameState.stock.length / 10)
       });
-      handleHint();
+      handleHint(true);
     }
   }, 1000);
 
@@ -2521,7 +2600,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
 
   // Boot game (resume saved game or deal fresh 1-suit game)
   if (!loadFromStorage()) {
-    gameState = createInitialGameState(unlockMode === '1_only' ? 1 : opts.defaultSuits);
+    gameState = createFinishableGameState(unlockMode === '1_only' ? 1 : opts.defaultSuits, relaxedDeal);
   }
   renderBoard();
   saveToStorage();
@@ -2529,7 +2608,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   return {
     newGame: (suits = gameState.suitsCount) => startNewGame(suits),
     undo: handleUndo,
-    hint: handleHint,
+    hint: () => handleHint(),
     deal: handleDealClick,
     relayout: () => layoutAllColumnPositions(),
     applyExternalOptions: (ext = {}) => {
@@ -2566,6 +2645,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       clearHint();
       newModal.classList.remove('open');
       newConfirmModal?.classList.remove('open');
+      stuckModal.classList.remove('open');
     },
     getState: () => cloneGameState(gameState),
     getAdaptiveStats: () => JSON.parse(JSON.stringify(adaptiveStats)),

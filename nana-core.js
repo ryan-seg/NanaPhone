@@ -1,7 +1,7 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.41";
+export const APP_VERSION = "2.9.43";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast };
@@ -292,6 +292,7 @@ export const refs = {
   googleAlbums:     ref(db, `${basePath}/googleAlbums`),
   settings:         ref(db, `${basePath}/settings`),
   missedCalls:      ref(db, `${basePath}/missedCalls`),
+  nanaCallAttempts: ref(db, `${basePath}/nanaCallAttempts`),
   connectedMembers: ref(db, `${basePath}/connectedMembers`),
   familyMembers:    ref(db, `${basePath}/familyMembers`),
   memberLastCallAt: ref(db, `${basePath}/memberLastCallAt`),
@@ -307,6 +308,7 @@ export const refs = {
   alerts:           ref(db, `${basePath}/alerts`),
   uxFriction:       ref(db, `${basePath}/uxFriction`),
   diagLog:          ref(db, `${basePath}/diagLog`),
+  callQuality:      ref(db, `${basePath}/callQuality`),
   reloadCmd:        ref(db, `${basePath}/commands/reloadAt`),
   reloadNanaCmd:    ref(db, `${basePath}/commands/reloadNanaAt`),
   reloadFamilyCmd:  ref(db, `${basePath}/commands/reloadFamilyAt`),
@@ -354,7 +356,7 @@ export const settings = {
   eveningCalmWarmTint: true, eveningCalmAlbumsBias: true,
   restlessnessAlertsEnabled: true, restlessnessEveningOnly: false,
   restlessnessThreshold: 3, restlessnessWindowMin: 15, restlessnessCooldownMin: 45,
-  patienceRelaxedDeal: true, patienceAutoHint: true, patienceUnlockMode: '1_only',
+  patienceRelaxedDeal: true, patienceAutoHint: true,
   patienceHintBehavior: 'stay', patienceHintAutoMoveCount: 3,
   patienceHighlightDrops: true, patienceLockedCardDarkness: 'dark',
   telemetryPauseUntilMs: 0
@@ -408,6 +410,8 @@ export const state = {
   alertsSnap: {},
   uxFrictionSnap: {},
   diagLogSnap: {},
+  callQualitySnap: {},
+  lastTapHandledMs: 0,
   streamData: { queue: [], currentIndex: 0, state: "paused", savedTimes: {}, viewCounts: {} },
   familyComposerSilent: false,
   lastActivityOrCallMs: Date.now()
@@ -519,6 +523,7 @@ export function bindFeatherTap(el, handler, options = {}) {
   const trigger = (ev) => {
     if (el.disabled) return;
     el._featherHandledAt = Date.now();
+    state.lastTapHandledMs = el._featherHandledAt;
     if (flash) {
       el.classList.add('feather-tap-flash');
       clearTimeout(flashTimer);

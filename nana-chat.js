@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.41";
+} from "./nana-core.js?v=2.9.43";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -481,6 +481,7 @@ function renderWordSuggestionsBar() {
         ev.preventDefault();
         ev.stopPropagation();
       }
+      state.lastTapHandledMs = Date.now();
       applySuggestedWord(sug);
     };
     bar.appendChild(btn);
@@ -1155,6 +1156,7 @@ window.typeSeniorKey = (char, ev) => {
   if (char === ' ') {
     if (!cur.length || cur.endsWith(' ')) return;
     cur = autoCorrectLastWordInString(cur, true) + ' ';
+    state.lastTapHandledMs = Date.now();
     lastKeyTapMs = now;
     lastKeyChar = char;
     if (ev?.currentTarget) {
@@ -1202,6 +1204,7 @@ window.typeSeniorKey = (char, ev) => {
     lastLetterTapMs = now;
   }
 
+  state.lastTapHandledMs = Date.now();
   lastKeyTapMs = now;
   lastKeyChar = char;
   if (ev?.currentTarget) {
@@ -1240,6 +1243,7 @@ window.kbHideTapped = (ev) => {
     return;
   }
   lastKbHideHandledAt = now;
+  state.lastTapHandledMs = now;
   window.closeSeniorKeyboard(true);
 };
 
@@ -2242,6 +2246,14 @@ function requestStopActiveRecorder(recorder, reason, tailMs = 0) {
 let isAcquiringMic = false;
 let recSessionId = 0;
 
+// One line per voice message for the 48h report: how it ended, with the microphone levels that explain why
+function logVoiceOutcome(outcome, reason, durSec = (Date.now() - recStartedAtMs) / 1000) {
+  const avg = recRmsCount > 0 ? recRmsSum / recRmsCount : 0;
+  NanaCore.logDiagEvent?.('chat', `voice_${outcome}`,
+    `${reason} [mic peak=${recPeakVoiceRms.toFixed(3)} avg=${avg.toFixed(3)} needed=${recLastSpeechThreshold.toFixed(3)} speech=${(recTotalSpeechMs / 1000).toFixed(1)}s ns=${settings.voiceNoiseSuppression !== false ? 'on' : 'off'}]`,
+    { dur: durSec });
+}
+
 function cancelNanaVoiceRecording(silent = false) {
   recCancelled = true;
   recStopping = false;
@@ -2373,6 +2385,7 @@ function ensureVoiceRecordOverlay() {
       NanaCore.logUxFriction?.('guard_reject', 'voice_rec_cancel_guard', { gapMs: gap, minGapMs: VOICE_REC_GUARD_MS });
       return;
     }
+    logVoiceOutcome('cancelled', 'Nana cancelled');
     cancelNanaVoiceRecording(false);
   }, { instant: true });
   return ov;
@@ -2424,6 +2437,7 @@ window.startNanaVoiceRecording = async () => {
   }
 
   if (!acquiredStream) {
+    NanaCore.logDiagEvent?.('chat', 'voice_failed', 'Microphone unavailable');
     if ($('tg-send-status')) {
       $('tg-send-status').innerText = '⚠️ Microphone unavailable';
       setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 4000);
@@ -2570,6 +2584,7 @@ window.startNanaVoiceRecording = async () => {
         stopReason,
         manualDone: !!recManualDone
       });
+      logVoiceOutcome('blocked', noSpeechDetected ? 'Blocked: too little speech' : 'Blocked: too short', rawElapsedSec);
       if ($('tg-send-status')) {
         $('tg-send-status').innerText = '🎙️ Didn’t hear your voice — nothing was sent';
         setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 4500);
@@ -2688,6 +2703,7 @@ window.startNanaVoiceRecording = async () => {
       showVoiceFeedbackToast('✅ Voice Message Sent!', 'Your family can listen to it now', 'ok', 3000);
     } catch (err) {
       console.warn('Voice send failed:', err);
+      logVoiceOutcome('failed', `Send failed: ${String(err?.message || err).slice(0, 30)}`, rawElapsedSec);
       tempBubble?.remove();
       if ($('tg-send-status')) {
         $('tg-send-status').innerText = '🎙️ Didn’t catch that — tap to try again';
@@ -2924,6 +2940,7 @@ window.startNanaVoiceRecording = async () => {
             elapsedSec: Math.round(noSpeechElapsedMs / 1000),
             peakRms: Number(recPeakVoiceRms.toFixed(3))
           });
+          logVoiceOutcome('unheard', 'No voice heard');
           cancelNanaVoiceRecording(true);
           if ($('tg-send-status')) {
             $('tg-send-status').innerText = '🎙️ Didn’t hear your voice — nothing was sent';
@@ -3024,6 +3041,7 @@ window.startNanaVoiceRecording = async () => {
 
   recCallWatchInterval = setInterval(() => {
     if (state.currentState && state.currentState !== 'idle') {
+      logVoiceOutcome('cancelled', 'Interrupted by a call');
       cancelNanaVoiceRecording(true);
     }
   }, 500);
@@ -4001,7 +4019,7 @@ function isScreensaverAllowedNow() {
   if (NanaCore.isNanaVideoActivelyPlaying?.() || NanaCore.isChatVideoActivelyPlaying?.()) return false;
 
   const blockingModals = [
-    'nana-question-modal', 'confirm-modal', 'admin-pin-modal',
+    'nana-question-modal', 'confirm-modal', 'no-answer-modal', 'admin-pin-modal',
     'care-home-staff-modal', 'bulletin-modal', 'nana-voice-record-overlay',
     'nana-reply-chooser-overlay', 'nana-chat-video-overlay'
   ];
@@ -4681,6 +4699,7 @@ function ensureChatPhotoBrowserOverlay() {
     const rect = stage.getBoundingClientRect();
     const goOlder = ev.clientX >= rect.left + rect.width / 2;
     resetPhotoBrowserIdleTimer();
+    state.lastTapHandledMs = Date.now();
     if (goOlder && photoBrowserIdx < photoBrowserPhotos.length - 1) {
       photoBrowserIdx += 1;
       renderChatPhotoBrowserSlide();
