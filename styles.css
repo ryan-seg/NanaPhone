@@ -1,5 +1,5 @@
 :root {
-  --nana-styles-version: "2.9.43";
+  --nana-styles-version: "2.9.45";
   --bg-main: #090d16; --bg-panel: #17212b; --bg-card: #1e293b; --bg-nameplate: #0f172a;
   --text-main: #ffffff; --text-accent: #fef08a; --text-muted: #cbd5e1;
   --border-main: #94a3b8; --border-accent: #facc15;
@@ -599,6 +599,16 @@ body.role-family #chat-photo-browser-overlay { padding: 14px 16px 20px 16px; }
 .q-giant-choice:active { transform: scale(0.96); }
 .q-yes-btn { background: #22c55e; color: #000; }
 .q-no-btn { background: #ef4444; color: #fff; }
+.q-ok-btn { display: none; background: #22c55e; color: #000; }
+#nana-question-modal.important .q-yes-btn, #nana-question-modal.important .q-no-btn { display: none; }
+#nana-question-modal.important .q-ok-btn { display: flex; }
+#nana-question-modal.important .q-popup-card { max-width: 1140px; border-color: #fb923c; }
+#nana-question-modal.important .q-sender-badge { color: #fdba74; }
+#nana-question-modal.long-message .q-main-text { font-size: clamp(1.8rem, 3.1vw, 2.6rem); }
+#fam-important-receipts { display: flex; flex-direction: column; gap: 8px; width: 92vw; max-width: 540px; }
+#fam-important-receipts:empty { display: none; }
+.fam-important-receipt { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #064e3b; border: 2px solid #4ade80; border-radius: 14px; padding: 10px 12px; color: #ecfdf5; text-align: left; overflow-wrap: anywhere; }
+.fam-important-receipt .fam-q-mini-btn { background: #059669; border-color: #4ade80; padding: 8px 12px; white-space: nowrap; }
 
 /* Family Screen Tabs & Video Queue UI */
 .fam-tabs-bar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; width: 92vw; max-width: 540px; background: #0f172a; padding: 5px; border-radius: 16px; border: 2px solid #334155; flex-shrink: 0; }
