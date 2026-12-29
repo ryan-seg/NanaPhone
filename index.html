@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="MyraCall">
   <meta name="application-name" content="MyraCall">
   <meta name="theme-color" content="#0f5866">
-  <meta name="nanaphone-page-version" content="2.9.40">
+  <meta name="nanaphone-page-version" content="2.9.41">
   <link rel="icon" href="brand/favicon/favicon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="brand/favicon/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="apple-touch-icon" href="brand/pwa/apple-touch-icon.png?v=2">
@@ -31,7 +31,7 @@
     })();
   </script>
   <script>
-    window.__NANA_PAGE_VERSION = "2.9.40";
+    window.__NANA_PAGE_VERSION = "2.9.41";
     (function () {
       var checkIv, reloadIv;
       function ok() {
@@ -60,7 +60,7 @@
   <title>MyraCall</title>
   <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
   <script defer crossorigin src="https://unpkg.com/@daily-co/daily-js@0.95.0" onerror="if(!this.dataset.fb){this.dataset.fb='1';var s=document.createElement('script');s.defer=true;s.crossOrigin='anonymous';s.src='https://cdn.jsdelivr.net/npm/@daily-co/daily-js@0.95.0';document.head.appendChild(s);}"></script>
-  <link rel="stylesheet" href="styles.css?v=2.9.40">
+  <link rel="stylesheet" href="styles.css?v=2.9.41">
   <link rel="stylesheet" href="games/spider-solitaire.css?v=2.9.8">
 </head>
 <body>
@@ -358,8 +358,36 @@
             <button class="vol-step-btn" onclick="stepNanaCallVolume(15)">+</button>
           </div>
         </div>
+        <div id="in-call-sound-section" class="in-call-sound-section">
+          <div class="in-call-sound-title">🎧 Nana sounds odd? Try these</div>
+          <div class="in-call-drawer-row">
+            <span>✨ Noise cancel</span>
+            <div class="in-call-toggle">
+              <button type="button" class="opt-btn" data-skey="callNoiseCancellation" data-sval="true" aria-label="Noise cancel on" onclick="setInCallSound('callNoiseCancellation', true)">On</button>
+              <button type="button" class="opt-btn" data-skey="callNoiseCancellation" data-sval="false" aria-label="Noise cancel off" onclick="setInCallSound('callNoiseCancellation', false)">Off</button>
+            </div>
+          </div>
+          <div class="in-call-drawer-row">
+            <span>🎙️ Voice filter</span>
+            <div class="in-call-toggle">
+              <button type="button" class="opt-btn" data-skey="callVoiceFilter" data-sval="true" aria-label="Voice filter on" onclick="setInCallSound('callVoiceFilter', true)">On</button>
+              <button type="button" class="opt-btn" data-skey="callVoiceFilter" data-sval="false" aria-label="Voice filter off" onclick="setInCallSound('callVoiceFilter', false)">Off</button>
+            </div>
+          </div>
+          <div class="in-call-sound-note">Try one at a time, or both together. Your choice is kept for everyone's calls.</div>
+        </div>
         <button class="vol-step-btn" style="width:100%;background:#0f766e;" onclick="switchFamilyCamera()">🔄 Flip My Camera</button>
         <button id="in-call-settings-btn" class="vol-step-btn" style="width:100%;background:#334155;display:none;" onclick="openSettingsModal()">⚙️ All Tablet Controls</button>
+      </div>
+    </div>
+
+    <!-- One-time tip (family only): where to find the call sound switches -->
+    <div id="in-call-sound-tip" class="in-call-sound-tip" role="status" onpointerdown="event.stopPropagation()" ontouchstart="event.stopPropagation()">
+      <div class="in-call-sound-tip-title">🎧 New: fix how Nana sounds</div>
+      <div>If Nana sounds squeaky, thin or robotic, tap ⚙️ at the top right. Try turning <b>Noise cancel</b> and <b>Voice filter</b> off, one at a time or both together, and keep whichever sounds best.</div>
+      <div class="in-call-sound-tip-btns">
+        <button type="button" class="vol-step-btn" onclick="closeInCallSoundTip(true)">Show me</button>
+        <button type="button" class="vol-step-btn" style="background:#334155;" onclick="closeInCallSoundTip()">Got it</button>
       </div>
     </div>
 
@@ -715,14 +743,14 @@
     </div>
   </div>
 
-  <script type="module" src="nana-core.js?v=2.9.40"></script>
-  <script type="module" src="nana-settings.js?v=2.9.40"></script>
-  <script type="module" src="nana-chat.js?v=2.9.40"></script>
-  <script type="module" src="nana-video.js?v=2.9.40"></script>
-  <script type="module" src="nana-popups.js?v=2.9.40"></script>
-  <script type="module" src="nana-telemetry.js?v=2.9.40"></script>
-  <script type="module" src="nana-members.js?v=2.9.40"></script>
-  <script type="module" src="app.js?v=2.9.40"></script>
-  <script type="module" src="nana-pwa.js?v=2.9.40"></script>
+  <script type="module" src="nana-core.js?v=2.9.41"></script>
+  <script type="module" src="nana-settings.js?v=2.9.41"></script>
+  <script type="module" src="nana-chat.js?v=2.9.41"></script>
+  <script type="module" src="nana-video.js?v=2.9.41"></script>
+  <script type="module" src="nana-popups.js?v=2.9.41"></script>
+  <script type="module" src="nana-telemetry.js?v=2.9.41"></script>
+  <script type="module" src="nana-members.js?v=2.9.41"></script>
+  <script type="module" src="app.js?v=2.9.41"></script>
+  <script type="module" src="nana-pwa.js?v=2.9.41"></script>
 </body>
 </html>

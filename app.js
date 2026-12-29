@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.40";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.40";
+} from "./nana-core.js?v=2.9.41";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.41";
 import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.12";
 
 const {
@@ -27,6 +27,27 @@ function teardownRemoteVoiceFilter() {
   [n.source, n.hp, n.presence, n.lp, n.comp, n.gain].forEach(node => {
     try { node?.disconnect(); } catch (_) {}
   });
+}
+
+function isVoiceFilterPlaying() {
+  return !!remoteVoiceFilterNodes && NanaCore.audioCtx?.state === 'running';
+}
+
+// One-time tip pointing family at the in-call sound switches; repeats on later calls until they tap a button on it
+const SOUND_TIP_SEEN_KEY = 'nana_call_sound_tip_seen';
+let soundTipTimer = null;
+function scheduleInCallSoundTip(co) {
+  if (role !== 'family' || soundTipTimer) return;
+  try { if (localStorage.getItem(SOUND_TIP_SEEN_KEY)) return; } catch (_) {}
+  soundTipTimer = setTimeout(() => {
+    if (callObject === co) $('in-call-sound-tip')?.classList.add('visible');
+  }, 6000);
+}
+function resetInCallSoundTip() {
+  clearTimeout(soundTipTimer);
+  soundTipTimer = null;
+  $('in-call-sound-tip')?.classList.remove('visible');
+  $('in-call-menu-wrap')?.classList.remove('menu-open');
 }
 
 function getCallRemoteAudioVol() {
@@ -283,6 +304,18 @@ function unlockCallAudioImmediate() {
     }
   };
 
+  // Family call-sound switches. Shared settings: noise cancel is applied by the tablet, the voice filter by this phone.
+  window.setInCallSound = (key, on) => {
+    logCall('sound-switch', `${key}=${on ? 'on' : 'off'}`);
+    window.updateSetting(key, !!on).catch(() => {});
+  };
+
+  window.closeInCallSoundTip = (showControls = false) => {
+    $('in-call-sound-tip')?.classList.remove('visible');
+    try { localStorage.setItem(SOUND_TIP_SEEN_KEY, '1'); } catch (_) {}
+    if (showControls && !$('in-call-menu-wrap')?.classList.contains('menu-open')) window.toggleInCallMenu();
+  };
+
   const rv = $('remote-video');
   if (rv) {
     const apply = () => {
@@ -302,7 +335,8 @@ function unlockCallAudioImmediate() {
         window.wakeInCallControls(ev);
         const ra = $('remote-audio');
         if (ra?.srcObject) {
-          ra.muted = false;
+          // Leave the raw audio muted while the voice filter is playing it, or both copies are heard at once
+          if (!isVoiceFilterPlaying()) ra.muted = false;
           ra.play().catch(() => {});
         }
         if (rv?.srcObject && rv.paused) {
@@ -1190,6 +1224,7 @@ async function joinDailyRoom() {
         if (ra.paused) playEl(ra);
       }
       syncRemoteVoiceFilter(aTrack, ra);
+      scheduleInCallSoundTip(co);
     }
   };
 
@@ -1285,6 +1320,7 @@ async function destroyDailyRoom() {
   rejoinAttempts = 0;
   clearInterval(callBeatTimer);
   callBeatTimer = null;
+  resetInCallSoundTip();
   teardownRemoteVoiceFilter();
   lastAppliedCallNoiseCancel = null;
   await teardownCallObject();
