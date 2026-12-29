@@ -19,6 +19,7 @@ Rule: modules never import each other except via `nana-core.js`. They talk throu
 
 ## Shared objects (nana-core.js)
 - `settings` – defaults, overwritten by `portals/<node>/settings`. Change with `window.updateSetting(key, value)`.
+- In-call sound switches (family ⚙️ menu): `callNoiseCancellation` (Daily processor) and `callVoiceFilter` (Web Audio on the family phone) are shared settings applied live. While the filter plays, `#remote-audio` must stay muted or both copies are heard.
 - `state` – live snapshots: `callSnap`, `presenceSnap`, `bulletinSnap`, `streamData`, `currentState` (call status), etc.
 - `hooks` – cross-module callbacks (`pauseVideo`, `resumeVideo`, `broadcastScreen`, `renderContacts`, `onSettingsChanged[]` …).
 - `askNana(type, question, askedBy, extra)` – the only way to show a Yes/No pop-up.

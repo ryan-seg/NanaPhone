@@ -1,5 +1,5 @@
 :root {
-  --nana-styles-version: "2.9.40";
+  --nana-styles-version: "2.9.41";
   --bg-main: #090d16; --bg-panel: #17212b; --bg-card: #1e293b; --bg-nameplate: #0f172a;
   --text-main: #ffffff; --text-accent: #fef08a; --text-muted: #cbd5e1;
   --border-main: #94a3b8; --border-accent: #facc15;
@@ -700,7 +700,11 @@ body.role-family #in-call-menu-wrap { display: flex; }
   border: 2px solid #38bdf8;
   padding: 12px;
   border-radius: 18px;
-  width: 225px;
+  width: 270px;
+  max-width: calc(100vw - 28px);
+  max-height: calc(100dvh - 90px);
+  overflow-y: auto;
+  box-sizing: border-box;
   box-shadow: 0 12px 28px rgba(0,0,0,0.85);
   font-size: 0.92rem;
   font-weight: 900;
@@ -709,7 +713,40 @@ body.role-family #in-call-menu-wrap { display: flex; }
   -webkit-backdrop-filter: blur(8px);
 }
 #in-call-menu-wrap.menu-open .in-call-options-drawer { display: flex; }
+/* Sideways phones: open the drawer beside the cog, clear of the End Call button */
+@media (max-height: 500px) {
+  .in-call-options-drawer { margin: -52px 160px 0 0; max-height: calc(100dvh - 28px); }
+}
 .in-call-drawer-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.in-call-sound-section { display: flex; flex-direction: column; gap: 8px; padding: 8px 0; border-top: 1px solid #334155; border-bottom: 1px solid #334155; text-align: left; }
+.in-call-sound-title { color: #fef08a; }
+.in-call-sound-note { font-size: 0.8rem; font-weight: 600; color: #cbd5e1; line-height: 1.35; }
+.in-call-toggle { display: flex; gap: 6px; flex-shrink: 0; }
+.in-call-toggle .opt-btn { flex: none; min-width: 48px; min-height: 40px; padding: 6px 8px; font-size: 0.9rem; }
+.in-call-sound-tip {
+  display: none;
+  position: fixed;
+  left: 50%;
+  bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 9999;
+  width: min(92vw, 420px);
+  box-sizing: border-box;
+  background: rgba(15, 23, 42, 0.96);
+  border: 2px solid #38bdf8;
+  border-radius: 18px;
+  padding: 14px;
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  box-shadow: 0 12px 28px rgba(0,0,0,0.85);
+}
+.in-call-sound-tip-title { font-weight: 900; color: #fef08a; margin-bottom: 4px; }
+.in-call-sound-tip-btns { display: flex; gap: 8px; margin-top: 10px; }
+.in-call-sound-tip-btns .vol-step-btn { flex: 1; min-height: 44px; }
+body.role-family .in-call-sound-tip.visible { display: block; }
 .vol-step-btn { background: #0284c7; color: #fff; border: 2px solid #fff; border-radius: 12px; padding: 7px 12px; font-size: 0.95rem; font-weight: 900; cursor: pointer; text-align: center; }
 
 /* Auto-fading Call Status Pill */
