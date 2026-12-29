@@ -1,8 +1,8 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction
-} from "./nana-core.js?v=2.9.42";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.42";
-import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.42";
+} from "./nana-core.js?v=2.9.43";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.43";
+import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.43";
 
 const {
   CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
@@ -667,6 +667,7 @@ window.openCallConfirmation = (member) => {
   confirmOpenedAtMs = Date.now();
   pendingCallContact = member;
   $('confirm-prompt-title').innerText = `Call ${member.name}?`;
+  $('confirm-yes-btn').innerText = `📞 Yes, call ${member.name} now`;
   const img = $('confirm-photo');
   img.onerror = () => { img.src = member.fallback; };
   img.src = member.photo;
@@ -1039,7 +1040,81 @@ let teardownPromise = Promise.resolve();
 const diagKey = role === 'nana' ? 'nana' : activeFamilyMember.id;
 const diagEvents = [];
 let diagTimer = null;
+// One sound-quality summary per call from each device (callQuality), so poor sound can be traced to a cause
+let callQuality = null;
+let callQualityTimer = null;
+const QUALITY_STATS = { sendLoss: 'audioSendPacketLoss', recvLoss: 'audioRecvPacketLoss', rtt: 'networkRoundTripTime', jitter: 'audioRecvJitter', audioBps: 'audioSendBitsPerSecond' };
+
+function startCallQuality(co) {
+  if (NanaCore.isTelemetryPaused?.()) return;
+  if (!callQuality) {
+    const d = state.callSnap || {};
+    callQuality = {
+      startedAt: Date.now(),
+      member: role === 'family' ? activeFamilyMember.id : ((d.callerId === 'nana' ? d.targetId : d.callerId) || 'family'),
+      drops: 0, wobbles: 0, ncFailed: 0, samples: 0, ncOn: 0, vfOn: 0,
+      stats: {}, micSum: 0, micCount: 0, micPeak: 0, micQuiet: 0
+    };
+  }
+  clearInterval(callQualityTimer);
+  callQualityTimer = setInterval(() => sampleCallQuality(co), 10000);
+  co.on('local-audio-level', e => {
+    const lvl = Number(e?.audioLevel);
+    if (!callQuality || callObject !== co || !Number.isFinite(lvl)) return;
+    callQuality.micSum += lvl;
+    callQuality.micCount++;
+    callQuality.micPeak = Math.max(callQuality.micPeak, lvl);
+    if (lvl < 0.01) callQuality.micQuiet++;
+  });
+  try { Promise.resolve(co.startLocalAudioLevelObserver?.(1000)).catch(() => {}); } catch (_) {}
+}
+
+async function sampleCallQuality(co) {
+  let latest;
+  try { latest = (await co.getNetworkStats())?.stats?.latest; } catch (_) {}
+  const q = callQuality;
+  if (!q || callObject !== co) return;
+  q.samples++;
+  if (lastAppliedCallNoiseCancel) q.ncOn++;
+  if (role === 'family' ? isVoiceFilterPlaying() : settings.callVoiceFilter !== false) q.vfOn++;
+  Object.entries(QUALITY_STATS).forEach(([key, field]) => {
+    const v = latest?.[field];
+    if (typeof v !== 'number' || !Number.isFinite(v)) return;
+    const s = q.stats[key] ??= { sum: 0, n: 0, max: 0 };
+    s.sum += v;
+    s.n++;
+    s.max = Math.max(s.max, v);
+  });
+}
+
+function finishCallQuality() {
+  clearInterval(callQualityTimer);
+  const q = callQuality;
+  callQuality = null;
+  if (!q) return;
+  const durSec = Math.round((Date.now() - q.startedAt) / 1000);
+  if (durSec < 10) return;
+  const avg = key => { const s = q.stats[key]; return s ? Number((s.sum / s.n).toFixed(5)) : null; };
+  const max = key => q.stats[key] ? Number(q.stats[key].max.toFixed(5)) : null;
+  const share = (n, total) => total ? Math.round((n / total) * 100) : null;
+  push(refs.callQuality, {
+    ts: Date.now(), ver: CONFIG.appVersion, device: role, member: q.member, durSec,
+    drops: q.drops, wobbles: q.wobbles, ncFailed: q.ncFailed,
+    sendLoss: avg('sendLoss'), sendLossMax: max('sendLoss'), recvLoss: avg('recvLoss'), recvLossMax: max('recvLoss'),
+    rtt: avg('rtt'), jitter: avg('jitter'), audioBps: avg('audioBps'),
+    micAvg: q.micCount ? Number((q.micSum / q.micCount).toFixed(4)) : null,
+    micPeak: q.micCount ? Number(q.micPeak.toFixed(4)) : null,
+    micQuietPct: share(q.micQuiet, q.micCount),
+    ncPct: share(q.ncOn, q.samples), vfPct: share(q.vfOn, q.samples)
+  }).catch(() => {});
+}
+
 function logCall(evt, detail = '') {
+  if (callQuality) {
+    if (evt === 'recover') callQuality.drops++;
+    if (evt === 'network' && detail === 'interrupted') callQuality.wobbles++;
+    if (evt === 'audio-proc-err' || evt === 'noise-cancel-fallback') callQuality.ncFailed++;
+  }
   diagEvents.push(`${new Date().toISOString().slice(11, 19)} ${evt}${detail ? ' ' + String(detail).slice(0, 140) : ''}`);
   if (diagEvents.length > 60) diagEvents.shift();
   clearTimeout(diagTimer);
@@ -1356,6 +1431,7 @@ async function joinDailyRoom() {
     co.setLocalVideo(true);
     co.setLocalAudio(true);
     applyDailyNoiseCancellationSetting(co);
+    startCallQuality(co);
 
     clearInterval(callBeatTimer);
     const beat = () => set(refs.callBeat, Date.now()).catch(() => {});
@@ -1372,6 +1448,7 @@ async function joinDailyRoom() {
 }
 
 async function destroyDailyRoom() {
+  finishCallQuality();
   isJoiningOrInRoom = false;
   didManuallyInitiateOrAnswerOnThisTab = false;
   rejoinAttempts = 0;
