@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.51";
+} from "./nana-core.js?v=2.9.52";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -1883,12 +1883,20 @@ let recManualDone = false;
 let recStopping = false;
 let recStopReason = 'unknown';
 let recCancelled = false;
+let recFirstSpeechAtMs = 0;   // Start of her message, so the quiet before it can be cut
+let recDoneShownAtMs = 0;
+let recEarlyTaps = 0;         // Taps on the screen before any voice was heard, logged once per recording
+let recPrompt = null;         // The spoken "I'm listening" while it plays
+let recPromptStartMs = 0;
+let recPromptEndMs = 0;
+let recPromptHeard = false;   // Did this tablet really speak it?
 let recDiscardAskedAtMs = 0; // Set while Nana is being asked whether to throw a recording away
 
 // Was enough real speech heard to send? Tuned for raw mic (agc=false, ns=false) so soft speech
 // is never rejected. Short replies ("Yes", "Love you") are only ~200-300ms of detected speech.
 const VOICE_MIN_PEAK_RMS = 0.012;
 const VOICE_CLEAR_PEAK_RMS = 0.022;
+const VOICE_LEAD_IN_MS = 2500; // Kept before the first detected word, in case she started softly
 function heardEnoughSpeechToSend() {
   if (recPeakVoiceRms < VOICE_MIN_PEAK_RMS) return false;
   const minSpeechMs = recPeakVoiceRms >= VOICE_CLEAR_PEAK_RMS ? 200 : 500;
@@ -2060,7 +2068,7 @@ function buildOggPage(packets, { headerType = 0, granule = 0, serial = 1, seqNo 
   return page;
 }
 
-export function remuxWebmOpusToOgg(arrayBuffer) {
+export function remuxWebmOpusToOgg(arrayBuffer, skipMs = 0) {
   const u8 = new Uint8Array(arrayBuffer);
   if (u8.length < 16 || u8[0] !== 0x1a || u8[1] !== 0x45 || u8[2] !== 0xdf || u8[3] !== 0xa3) {
     return null; // Not EBML/WebM
@@ -2112,6 +2120,12 @@ export function remuxWebmOpusToOgg(arrayBuffer) {
 
   if (!packets.length || (codecId && !codecId.toUpperCase().includes('OPUS'))) {
     return null;
+  }
+
+  // Leave out whole packets from the start, always keeping at least the last second
+  let skipSamples = Math.min(skipMs * 48, packets.reduce((n, p) => n + getOpusPacketSamples48k(p), 0) - 48000);
+  while (packets.length && skipSamples >= getOpusPacketSamples48k(packets[0])) {
+    skipSamples -= getOpusPacketSamples48k(packets.shift());
   }
 
   if (!opusHead) {
@@ -2193,7 +2207,59 @@ function playVoiceChime() {
   } catch (_) {}
 }
 
+// Says "I'm listening" out loud. Voice detection waits until it ends, so the tablet never hears itself as Nana.
+function speakRecordingPrompt() {
+  if (recPrompt || !settings.voicePrompts || !('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance("I'm listening. Just start talking.");
+  u.lang = 'en-GB';
+  u.rate = Number(settings.speechRate) || 0.9;
+  u.volume = 0.35; // Quiet, so it doesn't make her jump
+  const finish = () => { if (recPrompt === u) endRecordingPrompt(); };
+  let started = false;
+  u.onstart = () => { started = true; if (recPrompt === u) recPromptHeard = true; };
+  u.onend = finish;
+  u.onerror = finish;
+  recPrompt = u;
+  recPromptStartMs = Date.now();
+  setTimeout(() => { if (!started) finish(); }, 800); // This tablet can't speak: carry on without it
+  setTimeout(finish, 5000);
+  try {
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(u);
+  } catch (_) { finish(); }
+}
+
+function endRecordingPrompt() {
+  if (!recPrompt) return;
+  recPrompt = null;
+  recPromptEndMs = Date.now();
+  try { window.speechSynthesis.cancel(); } catch (_) {}
+}
+
+// How much quiet to cut from the start of the message
+function getQuietStartMs() {
+  if (!recFirstSpeechAtMs) return 0;
+  let keepFrom = recFirstSpeechAtMs - VOICE_LEAD_IN_MS;
+  if (recPromptEndMs > keepFrom) {
+    // Heard the moment the prompt ended: she was probably talking over it, so keep that part too
+    const talkedOverPrompt = recFirstSpeechAtMs - recPromptEndMs < 400;
+    keepFrom = talkedOverPrompt ? recPromptStartMs : recPromptEndMs;
+  }
+  const quietMs = keepFrom - recStartedAtMs;
+  return quietMs > 500 ? quietMs : 0;
+}
+
+function logEarlyTaps() {
+  if (!recEarlyTaps) return;
+  const entry = { earlyTaps: recEarlyTaps, promptSpoken: recPromptHeard, peakRms: Number(recPeakVoiceRms.toFixed(3)) };
+  recEarlyTaps = 0;
+  // Slightly later, so it isn't dropped for arriving together with the recording's own result
+  setTimeout(() => NanaCore.logUxFriction?.('voice_friction', 'Tapped before speaking', entry), 500);
+}
+
 function stopRecStreams() {
+  endRecordingPrompt();
+  logEarlyTaps();
   clearInterval(recTimerInterval);
   clearInterval(recCallWatchInterval);
   clearInterval(recVadInterval);
@@ -2304,21 +2370,15 @@ function showVoiceFeedbackToast(title, subtitle = '', tone = 'ok', durationMs = 
   }, durationMs);
 }
 
+// Until her voice is heard there is no button at all, just "I'm listening": a button there got pressed instead of spoken to
 function setVoiceDoneButtonState(readyToSend) {
   const doneBtn = $('nana-rec-done-btn');
-  if (!doneBtn) return;
+  const listeningEl = $('nana-rec-listening');
+  if (!doneBtn || !listeningEl) return;
+  if (readyToSend && doneBtn.style.display === 'none') recDoneShownAtMs = Date.now();
   doneBtn.dataset.voiceReady = readyToSend ? '1' : '0';
-  if (readyToSend) {
-    doneBtn.style.background = '#16a34a';
-    doneBtn.style.borderColor = '#ffffff';
-    doneBtn.style.color = '#ffffff';
-    doneBtn.textContent = '✅ Done — Send';
-  } else {
-    doneBtn.style.background = '#1e3a5f';
-    doneBtn.style.borderColor = '#7dd3fc';
-    doneBtn.style.color = '#e0f2fe';
-    doneBtn.textContent = '🎙️ Speak to send';
-  }
+  doneBtn.style.display = readyToSend ? '' : 'none';
+  listeningEl.style.display = readyToSend ? 'none' : 'flex';
 }
 
 function ensureVoiceRecordOverlay() {
@@ -2344,7 +2404,11 @@ function ensureVoiceRecordOverlay() {
       <div id="nana-rec-progress" style="width:100%;height:100%;background:#22c55e;transition:width 0.25s linear;"></div>
     </div>
     <div id="nana-rec-auto-status" style="font-size:clamp(1.05rem,2.5vw,1.25rem);font-weight:800;color:#bae6fd;min-height:1.4em;margin-bottom:8px;max-width:min(700px,90vw);pointer-events:none;"></div>
-    <button type="button" id="nana-rec-done-btn" style="flex:1;width:100%;min-height:120px;padding:20px;border-radius:28px;border:5px solid #7dd3fc;background:#1e3a5f;color:#e0f2fe;font-size:clamp(2.2rem,5.5vw,3.6rem);font-weight:900;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,0.45);">🎙️ Speak to send</button>
+    <div id="nana-rec-listening" style="flex:1;width:100%;min-height:120px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#fff;font-weight:900;">
+      <div style="font-size:clamp(2.4rem,6.5vw,4.4rem);">👂 I’m listening</div>
+      <div style="font-size:clamp(1.6rem,4vw,2.6rem);color:#fef08a;">Just talk. No need to press anything.</div>
+    </div>
+    <button type="button" id="nana-rec-done-btn" style="display:none;flex:1;width:100%;min-height:120px;padding:20px;border-radius:28px;border:5px solid #fff;background:#16a34a;color:#fff;font-size:clamp(2.2rem,5.5vw,3.6rem);font-weight:900;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,0.45);">✅ Done — Send</button>
     <div id="nana-rec-discard-ask" style="display:none;position:absolute;inset:0;background:#020617;flex-direction:column;align-items:center;gap:18px;padding:82px 20px 20px 20px;">
       <div style="font-size:clamp(2rem,5vw,3rem);font-weight:900;color:#fef08a;">Throw this message away?</div>
       <button type="button" id="nana-rec-discard-yes" style="width:min(620px,90vw);padding:24px;border-radius:20px;border:3px solid #f87171;background:#7f1d1d;color:#fee2e2;font-size:1.7rem;font-weight:900;cursor:pointer;">🗑️ Yes, throw it away</button>
@@ -2353,34 +2417,20 @@ function ensureVoiceRecordOverlay() {
   `;
   document.body.appendChild(ov);
 
+  ov.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button') || $('nana-rec-listening').style.display === 'none') return;
+    if (activeRecorder?.state !== 'recording' || recDiscardAskedAtMs) return;
+    recEarlyTaps++;
+    if (Date.now() - recPromptEndMs > 4000) speakRecordingPrompt();
+  });
   NanaCore.bindFeatherTap($('nana-rec-done-btn'), () => {
     const gap = Date.now() - recStartedAtMs;
     if (gap < VOICE_REC_GUARD_MS) {
       NanaCore.logUxFriction?.('guard_reject', 'voice_rec_done_guard', { gapMs: gap, minGapMs: VOICE_REC_GUARD_MS });
       return;
     }
-    // If Nana taps Done before speaking at all, gently prompt her to speak instead of sending an empty recording
-    if (recVadAvailable && !heardEnoughSpeechToSend()) {
-      NanaCore.logUxFriction?.('voice_friction', 'Tapped Finished before speaking', {
-        speechMs: Math.round(recTotalSpeechMs),
-        peakRms: Number(recPeakVoiceRms.toFixed(3)),
-        elapsedMs: gap
-      });
-      const autoStatusEl = $('nana-rec-auto-status');
-      const micLblEl = $('nana-rec-mic-label');
-      if (autoStatusEl) {
-        autoStatusEl.textContent = '💬 I haven’t heard your voice yet — just speak clearly to the tablet now!';
-        autoStatusEl.style.color = '#fef08a';
-      }
-      if (micLblEl) {
-        micLblEl.textContent = '🎤 Go ahead — I’m listening now!';
-        micLblEl.style.color = '#fef08a';
-      }
-      recDeadlineMs = Math.min(recHardDeadlineMs, Math.max(recDeadlineMs, Date.now() + 15000));
-      recLastSpeechAtMs = Date.now();
-      recNoSpeechStartMs = Date.now();
-      return;
-    }
+    // It has only just appeared, so this tap was probably meant for the screen before it
+    if (Date.now() - recDoneShownAtMs < 1200) return;
     recManualDone = true;
     if (activeRecorder && activeRecorder.state === 'recording') {
       requestStopActiveRecorder(activeRecorder, 'manual_done', 250);
@@ -2505,6 +2555,10 @@ window.startNanaVoiceRecording = async () => {
   recLastTvNoise = false;
   recLastHeardUiMs = 0;
   recVadAvailable = false;
+  recFirstSpeechAtMs = 0;
+  recPromptStartMs = 0;
+  recPromptEndMs = 0;
+  recPromptHeard = false;
 
   let recorder;
   try {
@@ -2599,6 +2653,7 @@ window.startNanaVoiceRecording = async () => {
     ov.style.display = 'none';
     if (recCancelled) return;
 
+    const quietStartMs = getQuietStartMs();
     const rawElapsedSec = (Date.now() - recStartedAtMs) / 1000;
     const elapsedSec = Math.round(rawElapsedSec);
     const mimeType = recorder?.mimeType || chosenMime || 'audio/webm';
@@ -2652,7 +2707,7 @@ window.startNanaVoiceRecording = async () => {
       if (mimeType.toLowerCase().includes('webm')) {
         try {
           const ab = await blob.arrayBuffer();
-          const remuxed = remuxWebmOpusToOgg(ab);
+          const remuxed = remuxWebmOpusToOgg(ab, quietStartMs);
           if (remuxed && remuxed.bytes?.length > 100) {
             uploadBlob = new Blob([remuxed.bytes], { type: 'audio/ogg' });
             uploadMime = 'audio/ogg';
@@ -2715,8 +2770,8 @@ window.startNanaVoiceRecording = async () => {
           author: 'Nana',
           fromNana: true,
           type: 'voice',
-          voiceDurationSec: elapsedSec,
-          text: `🎙️ Voice Message (${elapsedSec}s)`,
+          voiceDurationSec: uploadDurationSec,
+          text: `🎙️ Voice Message (${uploadDurationSec}s)`,
           timestamp: now,
           readByNanaAt: now
         }),
@@ -2725,7 +2780,7 @@ window.startNanaVoiceRecording = async () => {
 
       if (tempBubble) {
         const textNode = tempBubble.querySelector('.tg-text');
-        if (textNode) textNode.textContent = `✅ Sent ✓ (${elapsedSec}s)`;
+        if (textNode) textNode.textContent = `✅ Sent ✓ (${uploadDurationSec}s)`;
         tempBubble.style.borderStyle = 'solid';
         setTimeout(() => tempBubble?.remove(), 2200);
       }
@@ -2846,8 +2901,11 @@ window.startNanaVoiceRecording = async () => {
   }
 
   if (vadReady) {
+    speakRecordingPrompt();
+    let firstPromptOver = false;
     try {
-      const vadBuf = new Uint8Array(recMicAnalyser.fftSize);
+      // Float samples: 8-bit ones round a quiet room up to about 0.0055, which raised the bar for soft speech
+      const vadBuf = new Float32Array(recMicAnalyser.fftSize);
       const quietRmsWindow = [];
       const activeWindow = [];
       let activeWindowSum = 0;
@@ -2858,11 +2916,15 @@ window.startNanaVoiceRecording = async () => {
 
       recVadInterval = setInterval(() => {
         if (!recMicAnalyser || recorder?.state !== 'recording') return;
-        recMicAnalyser.getByteTimeDomainData(vadBuf);
+        if (recPrompt) return;
+        if (!firstPromptOver) {
+          firstPromptOver = true;
+          recNoSpeechStartMs = Date.now();
+        }
+        recMicAnalyser.getFloatTimeDomainData(vadBuf);
         let sumSq = 0;
         for (let i = 0; i < vadBuf.length; i++) {
-          const d = (vadBuf[i] - 128) / 128;
-          sumSq += d * d;
+          sumSq += vadBuf[i] * vadBuf[i];
         }
         const rms = Math.sqrt(sumSq / vadBuf.length);
         recRmsSum += rms;
@@ -2929,6 +2991,7 @@ window.startNanaVoiceRecording = async () => {
               console.debug('[NanaVoice] silence reset (speech resumed)', { elapsedMs, rms: Number(rms.toFixed(3)), thr: Number(activeThreshold.toFixed(3)) });
               silencePhaseActive = false;
             }
+            if (!hasSpoken) recFirstSpeechAtMs = now;
             hasSpoken = true;
             recLastSpeechAtMs = now;
             recLastHeardUiMs = now;
@@ -2941,6 +3004,9 @@ window.startNanaVoiceRecording = async () => {
         const voiceReadyNow = heardEnoughSpeechToSend();
         if (voiceReadyNow && $('nana-rec-done-btn')?.dataset.voiceReady !== '1') {
           setVoiceDoneButtonState(true);
+          // Her time starts when she does, not when the screen opened
+          recDeadlineMs = now + baseSec * 1000;
+          recHardDeadlineMs = now + hardCapSec * 1000;
         }
 
         const micBarEl = $('nana-rec-mic-bar');
@@ -2968,7 +3034,10 @@ window.startNanaVoiceRecording = async () => {
         if (cdLiveEl) cdLiveEl.textContent = '';
 
         const noSpeechElapsedMs = Math.max(0, now - (recNoSpeechStartMs || recStartedAtMs));
-        if (!hasSpoken && noSpeechCancelMs > 0 && noSpeechElapsedMs >= noSpeechCancelMs) {
+        const quietSincePromptMs = now - (recPromptEndMs || recNoSpeechStartMs);
+        if (!hasSpoken && speechStreak === 0 && !recDiscardAskedAtMs && quietSincePromptMs >= 7000 &&
+            noSpeechCancelMs - noSpeechElapsedMs > 5000) speakRecordingPrompt();
+        if (!hasSpoken && noSpeechCancelMs > 0 && noSpeechElapsedMs >= noSpeechCancelMs && quietSincePromptMs >= 2500) {
           NanaCore.logUxFriction?.('voice_friction', `No voice heard after ${noSpeechCancelSec}s (auto-cancelled)`, {
             elapsedSec: Math.round(noSpeechElapsedMs / 1000),
             peakRms: Number(recPeakVoiceRms.toFixed(3))
@@ -2983,7 +3052,13 @@ window.startNanaVoiceRecording = async () => {
           return;
         }
 
-        if (hasSpoken && autoSilenceMs > 0) {
+        if (hasSpoken && !voiceReadyNow && now - recLastSpeechAtMs >= 3000) {
+          // Only a knock or a tap, not her voice: go back to waiting for her
+          hasSpoken = false;
+          recFirstSpeechAtMs = 0;
+        }
+
+        if (hasSpoken && voiceReadyNow && autoSilenceMs > 0) {
           const silentForMs = Math.max(0, now - recLastSpeechAtMs);
           const calmNoticeThresholdMs = Math.max(2400, Math.round(autoSilenceMs * 0.55));
           const secsLeft = Math.max(1, Math.ceil((autoSilenceMs - silentForMs) / 1000));
