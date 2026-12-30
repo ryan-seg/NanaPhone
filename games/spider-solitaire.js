@@ -2180,8 +2180,15 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       audio.playSoftThud();
       shakeCardEl(srcCol, cardIdx);
       coveredTapsSinceMove += 1;
-      if (coveredTapsSinceMove >= 2 && !activeHint && !activeDealHint) handleHint(true);
-      else showToast('That card is covered. Try a white one', 2600);
+      if (coveredTapsSinceMove >= 2 && !activeHint && !activeDealHint) {
+        opts.onStatsEvent?.('auto_hint', {
+          suitsCount: gameState.suitsCount,
+          completed: gameState.completed.length,
+          moves: gameState.moves,
+          dealsLeft: Math.floor(gameState.stock.length / 10)
+        });
+        handleHint(true);
+      } else showToast('That card is covered. Try a white one', 2600);
       return;
     }
 

@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.47";
+} from "./nana-core.js?v=2.9.48";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -1883,6 +1883,7 @@ let recManualDone = false;
 let recStopping = false;
 let recStopReason = 'unknown';
 let recCancelled = false;
+let recDiscardAskedAtMs = 0; // Set while Nana is being asked whether to throw a recording away
 
 // Was enough real speech heard to send? Tuned for raw mic (agc=false, ns=false) so soft speech
 // is never rejected. Short replies ("Yes", "Love you") are only ~200-300ms of detected speech.
@@ -2254,7 +2255,14 @@ function logVoiceOutcome(outcome, reason, durSec = (Date.now() - recStartedAtMs)
     { dur: durSec });
 }
 
+function showDiscardQuestion(show) {
+  recDiscardAskedAtMs = show ? Date.now() : 0;
+  const box = $('nana-rec-discard-ask');
+  if (box) box.style.display = show ? 'flex' : 'none';
+}
+
 function cancelNanaVoiceRecording(silent = false) {
+  showDiscardQuestion(false);
   recCancelled = true;
   recStopping = false;
   recSessionId++;
@@ -2317,24 +2325,30 @@ function ensureVoiceRecordOverlay() {
   if ($('nana-voice-record-overlay')) return $('nana-voice-record-overlay');
   const ov = document.createElement('div');
   ov.id = 'nana-voice-record-overlay';
-  ov.style.cssText = 'display:none;position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,0.97);flex-direction:column;align-items:center;justify-content:center;padding:24px 20px 44px 20px;text-align:center;';
+  // Send fills the lower half because that is where Nana taps; Cancel sits alone in the opposite top corner
+  ov.style.cssText = 'display:none;position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,0.97);flex-direction:column;align-items:center;padding:72px 20px 20px 20px;text-align:center;';
   ov.innerHTML = `
+    <div style="display:flex;justify-content:space-between;width:100%;min-height:58px;">
+      <button type="button" id="nana-rec-cancel-btn" style="padding:12px 22px;border-radius:16px;border:2px solid #f87171;background:#7f1d1d;color:#fee2e2;font-size:1.2rem;font-weight:900;cursor:pointer;">✖ Cancel</button>
+      <button type="button" id="nana-rec-more-btn" style="padding:12px 22px;border-radius:16px;border:2px solid #38bdf8;background:#0f172a;color:#bae6fd;font-size:1.2rem;font-weight:800;cursor:pointer;">➕ More Time (+15s)</button>
+    </div>
     <div id="nana-rec-headline" style="font-size:clamp(2.1rem,5vw,3.2rem);font-weight:900;color:#fef08a;letter-spacing:1px;margin-bottom:6px;pointer-events:none;">🎙️ Getting microphone ready…</div>
-    <div id="nana-rec-countdown" style="font-size:clamp(1.1rem,2.6vw,1.4rem);font-weight:800;color:#cbd5e1;margin-bottom:10px;pointer-events:none;">Just talk normally to the tablet</div>
-    <div style="width:min(560px,90vw);background:transparent;border:none;padding:4px 0;margin-bottom:8px;pointer-events:none;">
+    <div id="nana-rec-countdown" style="font-size:clamp(1.1rem,2.6vw,1.4rem);font-weight:800;color:#cbd5e1;margin-bottom:6px;pointer-events:none;">Just talk normally to the tablet</div>
+    <div style="width:min(560px,90vw);padding:4px 0;margin-bottom:6px;pointer-events:none;">
       <div id="nana-rec-mic-label" style="font-size:clamp(1.05rem,2.4vw,1.25rem);font-weight:800;color:#7dd3fc;margin-bottom:6px;pointer-events:none;">Listening…</div>
       <div style="width:100%;height:14px;background:#1e293b;border-radius:999px;overflow:hidden;pointer-events:none;">
         <div id="nana-rec-mic-bar" style="width:8%;height:100%;background:#38bdf8;border-radius:999px;transition:width 0.09s linear, background-color 0.15s ease;"></div>
       </div>
     </div>
-    <div style="width:min(560px,90vw);height:6px;background:#1e293b;border-radius:999px;overflow:hidden;margin-bottom:10px;pointer-events:none;">
+    <div style="width:min(560px,90vw);height:6px;background:#1e293b;border-radius:999px;overflow:hidden;margin-bottom:6px;pointer-events:none;">
       <div id="nana-rec-progress" style="width:100%;height:100%;background:#22c55e;transition:width 0.25s linear;"></div>
     </div>
-    <div id="nana-rec-auto-status" style="font-size:clamp(1.05rem,2.5vw,1.25rem);font-weight:800;color:#bae6fd;min-height:1.4em;margin-bottom:6px;max-width:min(560px,90vw);pointer-events:none;"></div>
-    <button type="button" id="nana-rec-done-btn" style="width:min(560px,90vw);padding:28px 20px;border-radius:24px;border:4px solid #7dd3fc;background:#1e3a5f;color:#e0f2fe;font-size:clamp(1.5rem,3.8vw,2rem);font-weight:900;margin:14px 0 16px 0;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,0.45);">🗣️ Speak first, then tap here when finished</button>
-    <div style="display:flex;gap:12px;width:min(560px,90vw);">
-      <button type="button" id="nana-rec-more-btn" style="flex:1;padding:16px;border-radius:16px;border:2px solid #38bdf8;background:#0f172a;color:#bae6fd;font-size:1.25rem;font-weight:800;cursor:pointer;">➕ More Time (+15s)</button>
-      <button type="button" id="nana-rec-cancel-btn" style="flex:1;padding:16px;border-radius:16px;border:2px solid #f87171;background:#7f1d1d;color:#fee2e2;font-size:1.3rem;font-weight:900;cursor:pointer;">✖ Cancel — Don't Send</button>
+    <div id="nana-rec-auto-status" style="font-size:clamp(1.05rem,2.5vw,1.25rem);font-weight:800;color:#bae6fd;min-height:1.4em;margin-bottom:8px;max-width:min(700px,90vw);pointer-events:none;"></div>
+    <button type="button" id="nana-rec-done-btn" style="flex:1;width:100%;min-height:120px;padding:20px;border-radius:28px;border:5px solid #7dd3fc;background:#1e3a5f;color:#e0f2fe;font-size:clamp(2.2rem,5.5vw,3.6rem);font-weight:900;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,0.45);">🎙️ Speak to send</button>
+    <div id="nana-rec-discard-ask" style="display:none;position:absolute;inset:0;background:#020617;flex-direction:column;align-items:center;gap:18px;padding:82px 20px 20px 20px;">
+      <div style="font-size:clamp(2rem,5vw,3rem);font-weight:900;color:#fef08a;">Throw this message away?</div>
+      <button type="button" id="nana-rec-discard-yes" style="width:min(620px,90vw);padding:24px;border-radius:20px;border:3px solid #f87171;background:#7f1d1d;color:#fee2e2;font-size:1.7rem;font-weight:900;cursor:pointer;">🗑️ Yes, throw it away</button>
+      <button type="button" id="nana-rec-discard-no" style="flex:1;width:100%;border-radius:28px;border:5px solid #fff;background:#16a34a;color:#fff;font-size:clamp(2.2rem,5.5vw,3.4rem);font-weight:900;cursor:pointer;">👍 No, keep my message</button>
     </div>
   `;
   document.body.appendChild(ov);
@@ -2385,8 +2399,26 @@ function ensureVoiceRecordOverlay() {
       NanaCore.logUxFriction?.('guard_reject', 'voice_rec_cancel_guard', { gapMs: gap, minGapMs: VOICE_REC_GUARD_MS });
       return;
     }
+    if (heardEnoughSpeechToSend() && activeRecorder?.state === 'recording' && !recStopping) {
+      NanaCore.swallowGhostClick();
+      showDiscardQuestion(true);
+      return;
+    }
+    NanaCore.swallowGhostClick();
     logVoiceOutcome('cancelled', 'Nana cancelled');
     cancelNanaVoiceRecording(false);
+  }, { instant: true });
+  // The short wait stops the second half of a double tap from answering the question
+  NanaCore.bindFeatherTap($('nana-rec-discard-yes'), () => {
+    if (Date.now() - recDiscardAskedAtMs < 700) return;
+    NanaCore.swallowGhostClick();
+    logVoiceOutcome('cancelled', 'Nana threw it away');
+    cancelNanaVoiceRecording(false);
+  }, { instant: true });
+  NanaCore.bindFeatherTap($('nana-rec-discard-no'), () => {
+    if (Date.now() - recDiscardAskedAtMs < 700) return;
+    NanaCore.swallowGhostClick();
+    showDiscardQuestion(false);
   }, { instant: true });
   return ov;
 }
@@ -2502,6 +2534,7 @@ window.startNanaVoiceRecording = async () => {
   recActiveTvGuardMode = tvGuardMode;
 
   const ov = ensureVoiceRecordOverlay();
+  showDiscardQuestion(false);
   ov.style.display = 'flex';
   const doneBtn = $('nana-rec-done-btn');
   const cancelBtn = $('nana-rec-cancel-btn');
@@ -2523,7 +2556,7 @@ window.startNanaVoiceRecording = async () => {
     micBarInitEl.style.width = '8%';
     micBarInitEl.style.backgroundColor = '#38bdf8';
   }
-  if (moreBtn) moreBtn.style.display = autoExtendEnabled ? 'none' : 'block';
+  if (moreBtn) moreBtn.style.display = autoExtendEnabled ? 'none' : '';
   setVoiceDoneButtonState(false);
   if (doneBtn) doneBtn.disabled = true;
   if (cancelBtn) cancelBtn.disabled = true;
@@ -2997,6 +3030,14 @@ window.startNanaVoiceRecording = async () => {
 
   recTimerInterval = setInterval(() => {
     const now = Date.now();
+    if (recDiscardAskedAtMs) {
+      // Nothing is sent or timed out while the question is up; with no answer, her message is kept
+      recLastSpeechAtMs = now;
+      recDeadlineMs += 250;
+      recHardDeadlineMs += 250;
+      if (now - recDiscardAskedAtMs > 20000) showDiscardQuestion(false);
+      return;
+    }
     let remMs = Math.max(0, recDeadlineMs - now);
     const hardRemMs = Math.max(0, recHardDeadlineMs - now);
 
@@ -3048,61 +3089,57 @@ window.startNanaVoiceRecording = async () => {
 };
 
 let chooserOpenedAtMs = 0;
+const REPLY_CHOOSER_GUARD_MS = 500; // The second half of a double tap mustn't pick an answer
 
 function ensureReplyChooserOverlay() {
   if ($('nana-reply-chooser-overlay')) return $('nana-reply-chooser-overlay');
   const ov = document.createElement('div');
   ov.id = 'nana-reply-chooser-overlay';
-  ov.style.cssText = 'display:none;position:fixed;inset:0;z-index:9997;background:rgba(2,6,23,0.94);flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;gap:18px;';
+  // The buttons fill the screen, and only Back closes it: a stray tap used to close it and make Nana start again
+  ov.style.cssText = 'display:none;position:fixed;inset:0;z-index:9997;background:rgba(2,6,23,0.97);flex-direction:column;padding:72px 16px 16px 16px;text-align:center;gap:14px;';
   ov.innerHTML = `
-    <div style="font-size:clamp(1.6rem,4vw,2.2rem);font-weight:900;color:#fef08a;">💬 How would you like to reply?</div>
-    <button type="button" id="nana-chooser-speak-btn" style="width:min(540px,92vw);padding:32px 20px;border-radius:22px;border:4px solid #fef08a;background:linear-gradient(135deg,#065f46,#059669);color:#fff;font-size:clamp(1.7rem,4.5vw,2.3rem);font-weight:900;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,0.45);">
-      🎙️ SPEAK A MESSAGE
-      <span style="display:block;font-size:1.1rem;font-weight:700;color:#d1fae5;margin-top:6px;">Tap once, then just talk — no need to hold</span>
+    <div style="display:flex;align-items:center;gap:16px;">
+      <button type="button" id="nana-chooser-back-btn" style="padding:14px 22px;border-radius:16px;border:2px solid #475569;background:#0f172a;color:#cbd5e1;font-size:1.25rem;font-weight:800;cursor:pointer;">⬅️ Back to Messages</button>
+      <div style="flex:1;font-size:clamp(1.4rem,3.4vw,2.2rem);font-weight:900;color:#fef08a;">💬 How would you like to reply?</div>
+    </div>
+    <button type="button" id="nana-chooser-speak-btn" style="flex:1;width:100%;border-radius:26px;border:4px solid #fef08a;background:linear-gradient(135deg,#065f46,#059669);color:#fff;font-size:clamp(2rem,5vw,3.2rem);font-weight:900;cursor:pointer;">
+      🎙️ Speak a message
+      <span style="display:block;font-size:clamp(1.1rem,2.2vw,1.5rem);font-weight:700;color:#d1fae5;margin-top:8px;">Tap once, then just talk</span>
     </button>
-    <button type="button" id="nana-chooser-type-btn" style="width:min(540px,92vw);padding:20px;border-radius:18px;border:2px solid #64748b;background:#1e293b;color:#e2e8f0;font-size:1.35rem;font-weight:800;cursor:pointer;">
-      ⌨️ Type a Message
-    </button>
-    <button type="button" id="nana-chooser-back-btn" style="width:min(540px,92vw);padding:16px;border-radius:16px;border:2px solid #475569;background:#0f172a;color:#cbd5e1;font-size:1.2rem;font-weight:800;cursor:pointer;">
-      ⬅️ Back to Messages
+    <button type="button" id="nana-chooser-type-btn" style="flex:1;width:100%;border-radius:26px;border:4px solid #93c5fd;background:#1e3a5f;color:#fff;font-size:clamp(2rem,5vw,3.2rem);font-weight:900;cursor:pointer;">
+      ⌨️ Type a message
     </button>
   `;
   document.body.appendChild(ov);
 
   NanaCore.bindFeatherTap($('nana-chooser-speak-btn'), () => {
     const gap = Date.now() - chooserOpenedAtMs;
-    if (gap < 260) {
-      NanaCore.logUxFriction?.('guard_reject', 'reply_chooser_guard', { target: 'speak', gapMs: gap, minGapMs: 260 });
+    if (gap < REPLY_CHOOSER_GUARD_MS) {
+      NanaCore.logUxFriction?.('guard_reject', 'reply_chooser_guard', { target: 'speak', gapMs: gap, minGapMs: REPLY_CHOOSER_GUARD_MS });
       return;
     }
+    NanaCore.swallowGhostClick();
     window.closeReplyChooser();
     window.startNanaVoiceRecording();
   }, { instant: true });
   NanaCore.bindFeatherTap($('nana-chooser-type-btn'), () => {
     const gap = Date.now() - chooserOpenedAtMs;
-    if (gap < 260) {
-      NanaCore.logUxFriction?.('guard_reject', 'reply_chooser_guard', { target: 'type', gapMs: gap, minGapMs: 260 });
+    if (gap < REPLY_CHOOSER_GUARD_MS) {
+      NanaCore.logUxFriction?.('guard_reject', 'reply_chooser_guard', { target: 'type', gapMs: gap, minGapMs: REPLY_CHOOSER_GUARD_MS });
       return;
     }
+    NanaCore.swallowGhostClick();
     window.openActualSeniorKeyboard();
   }, { instant: true });
   NanaCore.bindFeatherTap($('nana-chooser-back-btn'), () => {
     const gap = Date.now() - chooserOpenedAtMs;
-    if (gap < 260) {
-      NanaCore.logUxFriction?.('guard_reject', 'reply_chooser_guard', { target: 'back', gapMs: gap, minGapMs: 260 });
+    if (gap < REPLY_CHOOSER_GUARD_MS) {
+      NanaCore.logUxFriction?.('guard_reject', 'reply_chooser_guard', { target: 'back', gapMs: gap, minGapMs: REPLY_CHOOSER_GUARD_MS });
       return;
     }
+    NanaCore.swallowGhostClick();
     window.closeReplyChooser();
   }, { instant: true });
-  NanaCore.bindFeatherTap(ov, (ev) => {
-    if (ev.target !== ov) return;
-    const gap = Date.now() - chooserOpenedAtMs;
-    if (gap < 260) {
-      NanaCore.logUxFriction?.('guard_reject', 'reply_chooser_guard', { target: 'backdrop', gapMs: gap, minGapMs: 260 });
-      return;
-    }
-    window.closeReplyChooser();
-  }, { instant: false, maxMovePx: 32, flash: false, preventDefault: false });
   return ov;
 }
 

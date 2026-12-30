@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.47";
+} from "./nana-core.js?v=2.9.48";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -741,8 +741,9 @@ function ensureCareHomeModal() {
     }, { instant: true });
   });
 
-  $('care-home-cancel-btn')?.addEventListener('click', () => window.closeCareHomeStaffModal(false));
-  $('care-home-close-btn')?.addEventListener('click', () => window.closeCareHomeStaffModal(true));
+  // Respond on first touch: a slightly sliding finger counts as a scroll here and loses the click
+  if ($('care-home-cancel-btn')) NanaCore.bindFeatherTap($('care-home-cancel-btn'), () => { NanaCore.swallowGhostClick(); window.closeCareHomeStaffModal(false); }, { instant: true });
+  if ($('care-home-close-btn')) NanaCore.bindFeatherTap($('care-home-close-btn'), () => { NanaCore.swallowGhostClick(); window.closeCareHomeStaffModal(true); }, { instant: true });
 
   modal.querySelectorAll('.ch-mute-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
@@ -2810,7 +2811,7 @@ export function logDiagEvent(cat, ev, detail = '', extra = {}) {
     lastDiagNavWriteMs = now;
   } else {
     // Call and struggle events often come in pairs (e.g. a call plus "rapid retry"), so never drop the second one
-    if (cCat !== 'call' && cCat !== 'struggle' && now - lastDiagWriteMs < 250) return;
+    if (cCat !== 'call' && cCat !== 'struggle' && !cEv.startsWith('voice_') && now - lastDiagWriteMs < 250) return;
     lastDiagWriteMs = now;
   }
 
@@ -3382,6 +3383,12 @@ function analyzeBatteryDiagSamples(diagEntries) {
     diagnosis = 'Collecting battery history — check back after 30–60 mins.';
   } else if (suddenBigDrop) {
     diagnosis = 'Sudden big drop detected — battery health may be wearing out.';
+  } else if (latest.charging && pluggedHours >= 12 && pluggedDelta <= -3 && maxLvl < 95) {
+    // Lenovo's protection mode holds roughly 40-60%, so a slow fall inside that range may be normal
+    const fell = `⚠️ Fell ${Math.round(-pluggedDelta)}% over ${Math.round(pluggedHours)}h while plugged in (now ${latest.level}%)`;
+    diagnosis = (minLvl >= 40 && maxLvl <= 62)
+      ? `${fell}. Normal if Battery Protection Mode is on; if it's off, check the charger and cable.`
+      : `${fell} — the charger isn't keeping up. Check the plug, cable and charging port.`;
   } else if (latest.charging && pluggedHours >= 4 && minLvl >= 45 && maxLvl <= 65 && (maxLvl - minLvl) <= 3) {
     diagnosis = 'Holding flat around ~50–60% while plugged in — likely Lenovo Battery Protection Mode.';
   } else if (activeRate !== null && activeRate < -1.5 && (idleRate === null || idleRate >= -0.5)) {
