@@ -1,7 +1,7 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast, limitToFirst, goOffline, goOnline } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.52";
+export const APP_VERSION = "2.9.53";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast, limitToFirst, goOffline, goOnline };
@@ -343,7 +343,7 @@ export const settings = {
   tgAlertReturnAfterIdleEnabled: false, tgAlertReturnAfterIdleHours: 4, tgAlertReturnExcludeMorningUntilHour: 11,
   lowPowerModeSetting: 'auto', lowPowerPluggedThresholdPct: 40, lowPowerBlockVideo: true, lowPowerMaxBrightness: 50, lowPowerDimDelaySec: 45,
   showBulletinBar: true, showReadAloud: false, colorTheme: 'classic-dark',
-  voiceMessagingEnabled: true, voiceMessageMaxSec: 45, voiceAutoExtendEnabled: true, voiceHardCapSec: 120, voiceAutoSendSilenceSec: 6, voiceNoSpeechCancelSec: 15, voiceNoiseSuppression: true, voiceTvGuardMode: 'normal', callNoiseCancellation: true, callVoiceFilter: true, callSoundAnalysis: true, nanaMessageEntryMode: 'choice',
+  voiceMessagingEnabled: true, voiceRecordingPrompt: true, voiceMessageMaxSec: 45, voiceAutoExtendEnabled: true, voiceHardCapSec: 120, voiceAutoSendSilenceSec: 6, voiceNoSpeechCancelSec: 15, voiceNoiseSuppression: true, voiceTvGuardMode: 'normal', callNoiseCancellation: true, callVoiceFilter: true, callSoundAnalysis: true, nanaMessageEntryMode: 'choice',
   keyboardLayout: 'qwerty', keyboardTimeoutSec: 60, keyGuardMs: 160, callConfirmTimeoutSec: 30, bulletinClearedAt: 0,
   callingEnabled: TEST_MODE,
   showTodaysCallsBanner: true, periodicPopupsEnabled: true, unreadChatPopupMin: 30,

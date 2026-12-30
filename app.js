@@ -1,9 +1,9 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction, query, limitToFirst
-} from "./nana-core.js?v=2.9.52";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.52";
-import { startCallSoundMeter } from "./nana-callsound.js?v=2.9.52";
-import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.52";
+} from "./nana-core.js?v=2.9.53";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.53";
+import { startCallSoundMeter } from "./nana-callsound.js?v=2.9.53";
+import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.53";
 
 const {
   CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
@@ -1607,11 +1607,16 @@ function renderNanaCallAttempts() {
   card.style.display = tries.length ? 'block' : 'none';
   if (!tries.length) return;
   const row = a => `<li>${formatCallMoment(a.at)} <span>• ${a.outcome === 'declined' ? 'you were busy' : `rang for ${Number(a.rangSec) || 0}s`}</span></li>`;
+  const wasOpen = !!card.querySelector('details')?.open; // Collapsed until tapped, and stays as left when a new call comes in
   card.innerHTML = `
-    <div class="nana-attempts-title">📞 Nana tried to call you ${tries.length === 1 ? 'once' : `${tries.length} times`}</div>
-    <div class="nana-attempts-sub">${lastSpokeMs ? `Since you last spoke: ${formatCallMoment(lastSpokeMs)}` : 'Since you last spoke'}</div>
-    <ul>${tries.slice(0, 4).map(row).join('')}</ul>
-    ${tries.length > 4 ? `<details><summary>Show ${tries.length - 4} earlier</summary><ul>${tries.slice(4).map(row).join('')}</ul></details>` : ''}`;
+    <details${wasOpen ? ' open' : ''}>
+      <summary>
+        <span class="nana-attempts-title">📞 Nana tried to call you ${tries.length === 1 ? 'once' : `${tries.length} times`}</span>
+        <span class="nana-attempts-sub">Latest: ${formatCallMoment(tries[0].at)}</span>
+      </summary>
+      <ul>${tries.map(row).join('')}</ul>
+      <div class="nana-attempts-sub">${lastSpokeMs ? `Since you last spoke: ${formatCallMoment(lastSpokeMs)}` : 'Since you last spoke'}</div>
+    </details>`;
 }
 hooks.renderNanaCallAttempts = renderNanaCallAttempts;
 if (role === 'family') {

@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast, goOffline, goOnline
-} from "./nana-core.js?v=2.9.52";
+} from "./nana-core.js?v=2.9.53";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -2515,7 +2515,7 @@ function formatUxEventExtras(v) {
   if (v.touchMs != null) extras.push(`hold=${v.touchMs}ms`);
   if (v.gapMs != null) extras.push(`gap=${v.gapMs}ms${v.minGapMs ? `<${v.minGapMs}ms` : ''}`);
   if (v.distPx != null) extras.push(`drift=${v.distPx}px${v.maxMovePx ? `>${v.maxMovePx}px` : ''}`);
-  if (v.earlyTaps != null) extras.push(`taps=${v.earlyTaps}`, `prompt=${v.promptSpoken ? 'spoken' : 'not spoken'}`);
+  if (v.earlyTaps != null) extras.push(`taps=${v.earlyTaps}`, `prompt=${v.promptOff ? 'turned off' : (v.promptSpoken ? 'spoken' : 'not spoken')}`);
   if (v.speechMs != null) extras.push(`speech=${v.speechMs}ms`);
   if (v.peakRms != null) extras.push(`rms=${v.peakRms}`);
   if (v.elapsedSec != null) extras.push(`dur=${v.elapsedSec}s`);
