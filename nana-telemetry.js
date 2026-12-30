@@ -1,11 +1,11 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
-  set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.48";
+  set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast, goOffline, goOnline
+} from "./nana-core.js?v=2.9.49";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
-  role, activeFamilyMember, isAdminFamilyMember, FAMILY_NAMES, refs, settings, state, hooks, isBatteryVoiceCurrentlyMuted
+  role, activeFamilyMember, isAdminFamilyMember, FAMILY_NAMES, db, refs, settings, state, hooks, isBatteryVoiceCurrentlyMuted
 } = NanaCore;
 
 const PAGE_LOAD_MS = Date.now();
@@ -20,6 +20,12 @@ let prevPresenceReady = (role !== 'nana');
 let bootPrevPresence = null;
 let bootAbruptDeathChecked = false;
 let batteryAlertTxInFlight = false;
+// Family pages only (see setFamilyStatusFresh)
+let familyConnected = false;
+let familyStatusFresh = false;
+let familyCannotConnect = false;
+let familyFreshTimer = null;
+let familyConnectTimer = null;
 
 const STAFF_BTN_HTML = '🏥 Staff <small>(HOLD)</small>';
 
@@ -217,7 +223,7 @@ function evaluateNanaBatteryChatAlerts() {
 }
 
 function evaluateFamilyBatteryChatAlerts() {
-  if (role !== 'family' || batteryAlertTxInFlight) return;
+  if (role !== 'family' || batteryAlertTxInFlight || !familyStatusFresh) return;
   if (NanaCore.isTelemetryPaused?.()) return;
   if (!state.settingsLoaded || !alertsLoaded) return;
   if (settings.batteryChatAlertsEnabled === false) return;
@@ -1275,8 +1281,8 @@ function recordBackgroundHeartbeat(force = false) {
   const { batteryLevel, isCharging } = readTabletBatteryStatus();
   if (!prevPresenceReady) return;
   const now = Date.now();
-  // In Low Power Mode or dimmed/Night Mode write every ~42s (well under the 75s offline threshold) instead of every 18s
-  const minHeartbeatGapMs = (NanaCore.isLowPowerMode() || isTabletIdleOrDimmed()) ? 42000 : 18000;
+  // Checked every 20s, so 38s means every 40s in Low Power or dimmed/Night Mode, well under the 75s offline limit
+  const minHeartbeatGapMs = (NanaCore.isLowPowerMode() || isTabletIdleOrDimmed()) ? 38000 : 18000;
   if (!force && (now - lastHeartbeatWriteMs < minHeartbeatGapMs)) return;
   lastHeartbeatWriteMs = now;
 
@@ -1426,6 +1432,16 @@ if (role === 'nana') {
     window.syncTelemetryPauseUI?.();
   };
   onValue(refs.presence, snap => finalizePrevPresenceCapture(snap.val()), { onlyOnce: true });
+  // After a Wi-Fi blip the server can mark the tablet offline for its old connection, after the new one is already
+  // up. Correct that at once instead of at the next heartbeat. The delay means a page that is closing never does.
+  let correctOfflineTimer = null;
+  onValue(refs.presence, snap => {
+    if (snap.val()?.online !== false || correctOfflineTimer) return;
+    correctOfflineTimer = setTimeout(() => {
+      correctOfflineTimer = null;
+      if (firebaseConnected) recordBackgroundHeartbeat(true);
+    }, 1500);
+  });
   setTimeout(() => finalizePrevPresenceCapture({}), 3000);
 
   onValue(refs.connectedInfo, snap => {
@@ -1648,7 +1664,32 @@ function isCallStateStale(callSnap, isOffline = false, silenceSec = 0) {
   return false;
 }
 
+// Family pages: is the tablet status we hold current? A phone that has been asleep still has the old one, which
+// would look like "Offline" until it reconnects, so nothing is claimed until fresh data has arrived.
+function setFamilyStatusFresh() {
+  clearTimeout(familyFreshTimer);
+  clearTimeout(familyConnectTimer);
+  familyStatusFresh = true;
+  familyCannotConnect = false;
+}
+
+function setFamilyStatusChecking() {
+  clearTimeout(familyFreshTimer);
+  clearTimeout(familyConnectTimer);
+  familyStatusFresh = false;
+  familyConnectTimer = setTimeout(() => {
+    familyCannotConnect = true;
+    updateFamilyPresenceBanner();
+  }, 10000);
+  updateFamilyPresenceBanner();
+}
+
 function getSimpleNanaStatusSummary() {
+  if (!familyStatusFresh) {
+    return familyCannotConnect
+      ? { border: '#f59e0b', text: `📶 Can't check on Nana — your phone isn't connected` }
+      : { border: '#38bdf8', text: `🔄 Checking on Nana…` };
+  }
   const p = state.presenceSnap || {};
   const now = getNowMs();
   const lastAliveMs = Math.max(Number(p.lastPing || 0), Number(p.lastConnectedAt || 0));
@@ -1663,9 +1704,12 @@ function getSimpleNanaStatusSummary() {
   if (st !== 'idle' && !isCallStateStale(state.callSnap, isOffline, silenceSec)) {
     const otherId = state.callSnap.callerId === 'nana' ? state.callSnap.targetId : state.callSnap.callerId;
     const withName = esc(FAMILY_NAMES[otherId] || state.callSnap.callerName || 'Family');
+    if (st === 'connected') return { border: '#f87171', text: `🔴 In a call with ${withName}` };
     return {
       border: '#f87171',
-      text: st === 'connected' ? `🔴 In a call with ${withName}` : `🟡 Ringing (${withName})`
+      text: state.callSnap.callerId === 'nana'
+        ? `🟡 Outgoing call: Nana is ringing ${withName}`
+        : `🟡 Incoming call: ${withName} is ringing Nana`
     };
   }
 
@@ -3429,8 +3473,36 @@ function renderRyanBatteryDiagCard() {
 }
 
 if (role === 'family') {
+  onValue(refs.connectedInfo, snap => {
+    familyConnected = (snap.val() === true);
+    if (!familyConnected) {
+      setFamilyStatusChecking();
+      return;
+    }
+    // Fresh data normally follows at once; if nothing has changed there is no event, so accept what we have
+    clearTimeout(familyFreshTimer);
+    familyFreshTimer = setTimeout(() => {
+      setFamilyStatusFresh();
+      updateFamilyPresenceBanner();
+    }, 3000);
+  });
+  let hiddenAtMs = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      hiddenAtMs = Date.now();
+      return;
+    }
+    const wasAsleep = hiddenAtMs && Date.now() - hiddenAtMs > 30000;
+    hiddenAtMs = 0;
+    if (!wasAsleep || (state.currentState && state.currentState !== 'idle')) return;
+    // The old connection is often dead without the phone noticing, so reconnect straight away
+    setFamilyStatusChecking();
+    goOffline(db);
+    goOnline(db);
+  });
   onValue(refs.presence, snap => {
     state.presenceSnap = snap.val() || {};
+    if (familyConnected) setFamilyStatusFresh();
     updateFamilyPresenceBanner();
     evaluateFamilyBatteryChatAlerts();
     if (isAdminFamilyMember) renderRyanBatteryDiagCard();
