@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast, runTransaction } from "./nana-core.js?v=2.9.46";
+import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast, runTransaction } from "./nana-core.js?v=2.9.48";
 
 const {
   SERVICE_TOKEN, PORTAL_NODE_ID, GOOGLE_SCRIPT_URL,

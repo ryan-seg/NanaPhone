@@ -1,9 +1,9 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction, query, limitToFirst
-} from "./nana-core.js?v=2.9.46";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.46";
-import { startCallSoundMeter } from "./nana-callsound.js?v=2.9.46";
-import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.46";
+} from "./nana-core.js?v=2.9.48";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.48";
+import { startCallSoundMeter } from "./nana-callsound.js?v=2.9.48";
+import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.48";
 
 const {
   CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
@@ -1049,7 +1049,7 @@ const CALL_QUALITY_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const QUALITY_STATS = { sendLoss: 'audioSendPacketLoss', recvLoss: 'audioRecvPacketLoss', rtt: 'networkRoundTripTime', jitter: 'audioRecvJitter', audioBps: 'audioSendBitsPerSecond' };
 
 function startCallQuality(co) {
-  if (NanaCore.isTelemetryPaused?.()) return;
+  // Still recorded while status updates are paused, because that is when test calls are made
   if (!callQuality) {
     const d = state.callSnap || {};
     callQuality = {

@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast
-} from "./nana-core.js?v=2.9.46";
+} from "./nana-core.js?v=2.9.48";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -20,6 +20,8 @@ let prevPresenceReady = (role !== 'nana');
 let bootPrevPresence = null;
 let bootAbruptDeathChecked = false;
 let batteryAlertTxInFlight = false;
+
+const STAFF_BTN_HTML = '🏥 Staff <small>(HOLD)</small>';
 
 async function postSystemFamilyChatAlert(text) {
   const cleanText = String(text || '').trim();
@@ -475,7 +477,7 @@ function ensureCornerStaffAccessBtn() {
       homeStaffBtn.id = 'nana-corner-staff-btn';
       homeStaffBtn.type = 'button';
       homeStaffBtn.className = 'staff-pill';
-      homeStaffBtn.textContent = '🏥 Staff';
+      homeStaffBtn.innerHTML = STAFF_BTN_HTML;
       const gear = headerPills.querySelector('.gear-pill');
       headerPills.insertBefore(homeStaffBtn, gear || null);
     }
@@ -491,7 +493,7 @@ function ensureCornerStaffAccessBtn() {
       b = document.createElement('button');
       b.type = 'button';
       b.className = 'staff-pill';
-      b.textContent = '🏥 Staff';
+      b.innerHTML = STAFF_BTN_HTML;
       nav.appendChild(b);
     }
     attachStaffHoldHandler(b);
@@ -739,8 +741,9 @@ function ensureCareHomeModal() {
     }, { instant: true });
   });
 
-  $('care-home-cancel-btn')?.addEventListener('click', () => window.closeCareHomeStaffModal(false));
-  $('care-home-close-btn')?.addEventListener('click', () => window.closeCareHomeStaffModal(true));
+  // Respond on first touch: a slightly sliding finger counts as a scroll here and loses the click
+  if ($('care-home-cancel-btn')) NanaCore.bindFeatherTap($('care-home-cancel-btn'), () => { NanaCore.swallowGhostClick(); window.closeCareHomeStaffModal(false); }, { instant: true });
+  if ($('care-home-close-btn')) NanaCore.bindFeatherTap($('care-home-close-btn'), () => { NanaCore.swallowGhostClick(); window.closeCareHomeStaffModal(true); }, { instant: true });
 
   modal.querySelectorAll('.ch-mute-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
@@ -1150,6 +1153,28 @@ function formatIdleGapShort(gapMs) {
   return `${hrs}h ${mins}m`;
 }
 
+// A visitor has to touch the tablet to reach the Pause button. Touches in the few minutes before a pause are
+// treated as theirs: the "using her tablet again" message waits this long, and "Last touched" is put back.
+const PAUSE_GRACE_MS = 5 * 60 * 1000;
+let returnAlertTimer = null;
+let recentTouches = []; // { at, prev } for touches within the grace period
+
+function noteTouchForPauseGrace(prev, at) {
+  recentTouches = recentTouches.filter(t => at - t.at < PAUSE_GRACE_MS);
+  recentTouches.push({ at, prev });
+}
+
+function undoTouchesBeforePause() {
+  clearTimeout(returnAlertTimer);
+  returnAlertTimer = null;
+  const first = recentTouches.find(t => getNowMs() - t.at < PAUSE_GRACE_MS);
+  recentTouches = [];
+  if (!first || !(first.prev > 0)) return;
+  lastKnownTouchAtMs = first.prev;
+  try { localStorage.setItem(LAST_TOUCH_LOCAL_KEY, String(first.prev)); } catch (_) {}
+  update(refs.presence, { lastTouched: first.prev, lastActive: first.prev }).catch(() => {});
+}
+
 function maybeSendReturnAfterIdleTelegramAlert(prevTouchTs, now) {
   if (role !== 'nana' || !prevPresenceReady || !state.settingsLoaded || NanaCore.isTelemetryPaused?.()) return;
   if (settings.tgAlertReturnAfterIdleEnabled !== true) return;
@@ -1169,6 +1194,15 @@ function maybeSendReturnAfterIdleTelegramAlert(prevTouchTs, now) {
     }
   }
 
+  clearTimeout(returnAlertTimer);
+  returnAlertTimer = setTimeout(() => {
+    returnAlertTimer = null;
+    if (!NanaCore.isTelemetryPaused?.()) sendReturnAfterIdleTelegramAlert(gapMs, minGapMs);
+  }, PAUSE_GRACE_MS);
+}
+
+function sendReturnAfterIdleTelegramAlert(gapMs, minGapMs) {
+  const now = getNowMs();
   const gapLabel = formatIdleGapShort(gapMs);
   const msgText = `👋 Nana is using her tablet again after ${gapLabel} away.`;
   const cooldownMs = Math.min(minGapMs, 3600000);
@@ -1201,6 +1235,7 @@ export function recordTouchActivity(customActivity = null) {
   const now = Date.now();
   const minGapMs = NanaCore.isLowPowerMode() ? 30000 : 15000;
   if (!customActivity && (now - lastTouchWriteMs < minGapMs)) return;
+  window.syncTelemetryPauseUI?.(); // Notices a pause that has only just run out
   const hrKey = `h${new Date(now).getHours()}`;
   pendingHourlyTouches[hrKey] = (pendingHourlyTouches[hrKey] || 0) + 1;
   const { batteryLevel, isCharging } = readTabletBatteryStatus();
@@ -1210,6 +1245,7 @@ export function recordTouchActivity(customActivity = null) {
   lastKnownTouchAtMs = sNow;
   try { localStorage.setItem(LAST_TOUCH_LOCAL_KEY, String(sNow)); } catch (_) {}
   lastTouchWriteMs = now;
+  noteTouchForPauseGrace(prevTouchTs, sNow);
   maybeSendReturnAfterIdleTelegramAlert(prevTouchTs, sNow);
   const payload = {
     online: true,
@@ -1338,10 +1374,15 @@ if (role === 'nana') {
     }
     if (lastObservedTelemetryPaused !== paused) {
       const wasPaused = lastObservedTelemetryPaused === true;
+      const wasLive = lastObservedTelemetryPaused === false;
       lastObservedTelemetryPaused = paused;
       if (paused) {
         onDisconnect(refs.presence).cancel().catch(() => {});
+        if (wasLive) undoTouchesBeforePause();
       } else if (wasPaused && prevPresenceReady) {
+        // The visit itself isn't time away, so the next touch mustn't announce Nana's return
+        lastKnownTouchAtMs = getNowMs();
+        try { localStorage.setItem(LAST_TOUCH_LOCAL_KEY, String(lastKnownTouchAtMs)); } catch (_) {}
         if (firebaseConnected) {
           onDisconnect(refs.presence).update({ online: false, disconnectedAt: Date.now() }).catch(() => {});
           writeConnectedPresence();
@@ -1363,6 +1404,8 @@ if (role === 'nana') {
   };
 
   hooks.onSettingsChanged.push(() => {
+    // Keep the saved copy in step with a pause or resume made from a phone, so it survives a reload
+    if (state.settingsLoaded) NanaCore.saveTelemetryPause?.();
     window.syncTelemetryPauseUI?.();
   });
 
@@ -1611,7 +1654,8 @@ function getSimpleNanaStatusSummary() {
   const lastAliveMs = Math.max(Number(p.lastPing || 0), Number(p.lastConnectedAt || 0));
   const lastSeenMs = Math.max(lastAliveMs, Number(p.disconnectedAt || 0), Number(p.appStateChangedAt || 0));
   const silenceSec = lastSeenMs ? Math.floor((now - (lastAliveMs || lastSeenMs)) / 1000) : 0;
-  const isOffline = (p.online === false) || (lastAliveMs > 0 && silenceSec > 75);
+  // A paused tablet goes quiet on purpose, so silence doesn't mean it is offline
+  const isOffline = !NanaCore.isTelemetryPaused?.() && ((p.online === false) || (lastAliveMs > 0 && silenceSec > 75));
   const batt = p.batteryLevel != null ? Number(p.batteryLevel) : null;
   const charging = !!p.isCharging;
 
@@ -1623,6 +1667,11 @@ function getSimpleNanaStatusSummary() {
       border: '#f87171',
       text: st === 'connected' ? `🔴 In a call with ${withName}` : `🟡 Ringing (${withName})`
     };
+  }
+
+  if (NanaCore.isTelemetryPaused?.()) {
+    const minsLeft = Math.max(1, Math.ceil(NanaCore.getTelemetryPauseRemainingMs() / 60000));
+    return { border: '#facc15', text: `⏸️ Status paused for a visit or testing (${minsLeft}m left)` };
   }
 
   if (!settings.callingEnabled) {
@@ -1709,7 +1758,8 @@ export function updateFamilyPresenceBanner() {
   const lastAliveMs = Math.max(Number(p.lastPing || 0), Number(p.lastConnectedAt || 0));
   const lastSeenMs = Math.max(lastAliveMs, Number(p.disconnectedAt || 0), Number(p.appStateChangedAt || 0));
   const silenceSec = lastSeenMs ? Math.floor((Date.now() - (lastAliveMs || lastSeenMs)) / 1000) : 0;
-  const isOffline = (p.online === false) || (lastAliveMs > 0 && silenceSec > 75);
+  // A paused tablet goes quiet on purpose, so silence doesn't mean it is offline
+  const isOffline = !NanaCore.isTelemetryPaused?.() && ((p.online === false) || (lastAliveMs > 0 && silenceSec > 75));
   const st = state.callSnap?.status || 'idle';
   const activeCall = st !== 'idle' && !isCallStateStale(state.callSnap, isOffline, silenceSec);
   if (ringBtn) {
@@ -2761,7 +2811,7 @@ export function logDiagEvent(cat, ev, detail = '', extra = {}) {
     lastDiagNavWriteMs = now;
   } else {
     // Call and struggle events often come in pairs (e.g. a call plus "rapid retry"), so never drop the second one
-    if (cCat !== 'call' && cCat !== 'struggle' && now - lastDiagWriteMs < 250) return;
+    if (cCat !== 'call' && cCat !== 'struggle' && !cEv.startsWith('voice_') && now - lastDiagWriteMs < 250) return;
     lastDiagWriteMs = now;
   }
 
@@ -3333,6 +3383,12 @@ function analyzeBatteryDiagSamples(diagEntries) {
     diagnosis = 'Collecting battery history — check back after 30–60 mins.';
   } else if (suddenBigDrop) {
     diagnosis = 'Sudden big drop detected — battery health may be wearing out.';
+  } else if (latest.charging && pluggedHours >= 12 && pluggedDelta <= -3 && maxLvl < 95) {
+    // Lenovo's protection mode holds roughly 40-60%, so a slow fall inside that range may be normal
+    const fell = `⚠️ Fell ${Math.round(-pluggedDelta)}% over ${Math.round(pluggedHours)}h while plugged in (now ${latest.level}%)`;
+    diagnosis = (minLvl >= 40 && maxLvl <= 62)
+      ? `${fell}. Normal if Battery Protection Mode is on; if it's off, check the charger and cable.`
+      : `${fell} — the charger isn't keeping up. Check the plug, cable and charging port.`;
   } else if (latest.charging && pluggedHours >= 4 && minLvl >= 45 && maxLvl <= 65 && (maxLvl - minLvl) <= 3) {
     diagnosis = 'Holding flat around ~50–60% while plugged in — likely Lenovo Battery Protection Mode.';
   } else if (activeRate !== null && activeRate < -1.5 && (idleRate === null || idleRate >= -0.5)) {
