@@ -1,7 +1,7 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast, limitToFirst } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.46";
+export const APP_VERSION = "2.9.47";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast, limitToFirst };
@@ -465,7 +465,8 @@ const TELEMETRY_PAUSE_KEY = 'nana_telemetry_pause_until_ms';
 export const getTelemetryPauseRemainingMs = () => {
   const remoteUntil = Number(settings.telemetryPauseUntilMs || 0);
   if (remoteUntil > Date.now()) return remoteUntil - Date.now();
-  if (role !== 'nana') return 0;
+  // The saved copy only covers a reload until settings arrive; after that a Resume from a phone must win
+  if (role !== 'nana' || state.settingsLoaded) return 0;
   try {
     const localUntil = Number(localStorage.getItem(TELEMETRY_PAUSE_KEY) || 0);
     if (localUntil > Date.now()) return localUntil - Date.now();
@@ -474,6 +475,13 @@ export const getTelemetryPauseRemainingMs = () => {
   return 0;
 };
 export const isTelemetryPaused = () => getTelemetryPauseRemainingMs() > 0;
+export const saveTelemetryPause = () => {
+  try {
+    const until = Number(settings.telemetryPauseUntilMs || 0);
+    if (until > Date.now()) localStorage.setItem(TELEMETRY_PAUSE_KEY, String(until));
+    else localStorage.removeItem(TELEMETRY_PAUSE_KEY);
+  } catch (_) {}
+};
 export const setTelemetryPaused = (paused, durationMs = 2 * 60 * 60 * 1000) => {
   const until = paused ? (Date.now() + Math.max(60000, durationMs)) : 0;
   settings.telemetryPauseUntilMs = until;
@@ -629,6 +637,7 @@ export const NanaCore = {
   FAMILY_NAMES, senderName: activeFamilyMember.name,
   basePath, db, refs, settings, state, hooks, audioCtx,
   showScreen, speakMsg, isBatteryVoiceCurrentlyMuted, isLowPowerMode, isVideoBlockedByLowPower, askNana,
+  isTelemetryPaused, getTelemetryPauseRemainingMs, setTelemetryPaused, saveTelemetryPause,
   makeFallbackAvatarUrl, bindFeatherTap, isTrustedApkUrl, serverNow, getServerTimeOffsetMs,
   isNanaVideoActivelyPlaying: () => false,
   isChatVideoActivelyPlaying: () => false,
