@@ -1,9 +1,9 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction, query, limitToFirst
-} from "./nana-core.js?v=2.9.50";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.50";
-import { startCallSoundMeter } from "./nana-callsound.js?v=2.9.50";
-import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.50";
+} from "./nana-core.js?v=2.9.51";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.51";
+import { startCallSoundMeter } from "./nana-callsound.js?v=2.9.51";
+import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.51";
 
 const {
   CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
@@ -655,7 +655,6 @@ window.forceWebhookAndMemberSync = async () => {
 };
 
 let confirmOpenedAtMs = 0;
-let outboundStartedAtMs = 0;
 let radioToggledAtMs = 0;
 // A shaky double-tap must not press whatever button appears under her finger next
 const isStrayRepeatTap = (sinceMs, guardMs, target) => {
@@ -710,9 +709,17 @@ window.executeConfirmedCall = () => {
   window.dismissCallConfirm();
   if (t) startCallFromNana(t);
 };
-window.tapCancelOutgoingCall = () => {
-  if (!isStrayRepeatTap(outboundStartedAtMs, 1200, 'Cancel call')) window.endCall(true);
-};
+// Cancel only appears a moment after the ringing screen, so a repeat of the tap on "Yes" can't land on it
+const CANCEL_APPEARS_MS = 500;
+let cancelAppearsTimer = null;
+function showCancelButtonAfterDelay() {
+  const btn = $('outbound-cancel-btn');
+  if (!btn) return;
+  clearTimeout(cancelAppearsTimer);
+  btn.style.visibility = 'hidden';
+  cancelAppearsTimer = setTimeout(() => { btn.style.visibility = 'visible'; }, CANCEL_APPEARS_MS);
+}
+window.tapCancelOutgoingCall = () => window.endCall(true);
 
 // --- "ISN'T ANSWERING" SCREEN (Nana's tablet, after an unanswered or declined call) ---
 let noAnswerMember = null;
@@ -1631,7 +1638,6 @@ async function startCallFromNana(member) {
   hideNoAnswerScreen();
   nanaCallConnectedAtMs = 0;
   const nowMs = Date.now();
-  outboundStartedAtMs = nowMs;
   recentNanaOutgoingMs = recentNanaOutgoingMs.filter(t => (nowMs - t) < 120000);
   recentNanaOutgoingMs.push(nowMs);
   NanaCore.markDiagMeaningfulAction?.();
@@ -1654,6 +1660,7 @@ async function startCallFromNana(member) {
   $('outbound-title').innerText = `Ringing ${member.name}…`;
   $('outbound-sub').innerText = 'Please wait. It can take a minute for them to answer.';
   showScreen('outbound-screen');
+  showCancelButtonAfterDelay();
   speakMsg(`Ringing ${member.spokenName} now. Please wait, it can take a minute.`);
 
   try {
