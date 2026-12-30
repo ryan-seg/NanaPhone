@@ -1,5 +1,5 @@
 :root {
-  --nana-styles-version: "2.9.52";
+  --nana-styles-version: "2.9.53";
   --bg-main: #090d16; --bg-panel: #17212b; --bg-card: #1e293b; --bg-nameplate: #0f172a;
   --text-main: #ffffff; --text-accent: #fef08a; --text-muted: #cbd5e1;
   --border-main: #94a3b8; --border-accent: #facc15;
@@ -1664,7 +1664,11 @@ body.role-family #bulletin-modal .tg-msg-text { font-size: 1.05rem; line-height:
 /* Family page: Nana's unanswered calls since they last spoke */
 #nana-attempts-card { background: #7c2d12; border: 2px solid #fbbf24; border-radius: 14px; padding: 10px 14px; width: 92vw; max-width: 540px; text-align: left; color: #fff; flex-shrink: 0; }
 .nana-attempts-title { font-size: 1.1rem; font-weight: 900; color: #fef08a; }
+.nana-attempts-title, .nana-attempts-sub { display: block; }
 .nana-attempts-sub { font-size: 0.88rem; color: #fed7aa; font-weight: 700; }
 #nana-attempts-card ul { list-style: none; margin: 6px 0 0; padding: 0; font-size: 0.95rem; font-weight: 800; line-height: 1.55; }
 #nana-attempts-card li span { color: #fed7aa; font-weight: 600; }
-#nana-attempts-card summary { cursor: pointer; margin-top: 4px; font-size: 0.9rem; color: #fde68a; font-weight: 800; }
+#nana-attempts-card summary { cursor: pointer; list-style: none; position: relative; padding-right: 30px; }
+#nana-attempts-card summary::-webkit-details-marker { display: none; }
+#nana-attempts-card summary::after { content: '▼'; position: absolute; right: 4px; top: 50%; transform: translateY(-50%); color: #fde68a; }
+#nana-attempts-card details[open] summary::after { content: '▲'; }

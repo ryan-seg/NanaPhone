@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.52";
+} from "./nana-core.js?v=2.9.53";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -225,6 +225,8 @@ const fmtDelay = (sec) => {
           <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceMessagingEnabled', [[true,'🎙️ Voice Messaging ON'],[false,'🚫 Off (Text Only)']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">💬 Tapping Message Box on Nana's Tablet Opens:</div>
           <div class="opt-row" style="margin-bottom:6px;">${optBtns('nanaMessageEntryMode', [['choice','💬 Choice Screen'],['keyboard','⌨️ Keyboard'],['voice','🎙️ Voice Message']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">🗣️ Tablet Quietly Says &quot;I'm listening. Just start talking&quot; When Recording:</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceRecordingPrompt', [[true,'🗣️ Voice Prompt ON'],[false,'🔇 Off (Text Only)']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">⏱️ Voice Recording Base Time:</div>
           <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceMessageMaxSec', [[15,'15s'],[20,'20s'],[30,'30s'],[45,'45s'],[60,'60s']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">➕ Auto-Extend While Nana Is Still Talking (+15s automatically):</div>

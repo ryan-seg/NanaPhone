@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.52";
+} from "./nana-core.js?v=2.9.53";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -2209,7 +2209,7 @@ function playVoiceChime() {
 
 // Says "I'm listening" out loud. Voice detection waits until it ends, so the tablet never hears itself as Nana.
 function speakRecordingPrompt() {
-  if (recPrompt || !settings.voicePrompts || !('speechSynthesis' in window)) return;
+  if (recPrompt || settings.voiceRecordingPrompt === false || !('speechSynthesis' in window)) return;
   const u = new SpeechSynthesisUtterance("I'm listening. Just start talking.");
   u.lang = 'en-GB';
   u.rate = Number(settings.speechRate) || 0.9;
@@ -2251,7 +2251,7 @@ function getQuietStartMs() {
 
 function logEarlyTaps() {
   if (!recEarlyTaps) return;
-  const entry = { earlyTaps: recEarlyTaps, promptSpoken: recPromptHeard, peakRms: Number(recPeakVoiceRms.toFixed(3)) };
+  const entry = { earlyTaps: recEarlyTaps, promptSpoken: recPromptHeard, promptOff: settings.voiceRecordingPrompt === false, peakRms: Number(recPeakVoiceRms.toFixed(3)) };
   recEarlyTaps = 0;
   // Slightly later, so it isn't dropped for arriving together with the recording's own result
   setTimeout(() => NanaCore.logUxFriction?.('voice_friction', 'Tapped before speaking', entry), 500);
