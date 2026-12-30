@@ -2213,6 +2213,7 @@ function speakRecordingPrompt() {
   const u = new SpeechSynthesisUtterance("I'm listening. Just start talking.");
   u.lang = 'en-GB';
   u.rate = Number(settings.speechRate) || 0.9;
+  u.volume = 0.35; // Quiet, so it doesn't make her jump
   const finish = () => { if (recPrompt === u) endRecordingPrompt(); };
   let started = false;
   u.onstart = () => { started = true; if (recPrompt === u) recPromptHeard = true; };
