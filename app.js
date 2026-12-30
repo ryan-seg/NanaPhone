@@ -1,9 +1,9 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction, query, limitToFirst
-} from "./nana-core.js?v=2.9.49";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.49";
-import { startCallSoundMeter } from "./nana-callsound.js?v=2.9.49";
-import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.49";
+} from "./nana-core.js?v=2.9.50";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.50";
+import { startCallSoundMeter } from "./nana-callsound.js?v=2.9.50";
+import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.50";
 
 const {
   CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
@@ -567,7 +567,9 @@ export function renderContacts(connectedList = []) {
     plate.className = 'contact-nameplate';
     plate.textContent = m.name;
     card.append(photoWrap, plate);
-    NanaCore.bindFeatherTap(card, () => window.openCallConfirmation(m), { instant: false, maxMovePx: 90 });
+    NanaCore.bindFeatherTap(card, () => {
+      if (!isStrayRepeatTap(state.screenClosedAtMs, FACE_LOCK_MS, `Face: ${m.name}`)) window.openCallConfirmation(m);
+    }, { instant: false, maxMovePx: 90 });
     grid.appendChild(card);
   });
 }
@@ -663,6 +665,10 @@ const isStrayRepeatTap = (sinceMs, guardMs, target) => {
   return true;
 };
 
+// Nana often taps twice. When Cancel, No or Okay closes a screen, the second tap would land on the face underneath
+// and ask her to call that person, so faces ignore taps for a moment.
+const FACE_LOCK_MS = 1000;
+
 window.openCallConfirmation = (member) => {
   hideNoAnswerScreen();
   confirmOpenedAtMs = Date.now();
@@ -692,6 +698,7 @@ window.dismissCallConfirm = () => {
   clearInterval(confirmTimer);
   $('confirm-modal').style.display = 'none';
   pendingCallContact = null;
+  state.screenClosedAtMs = Date.now();
 };
 window.tapDismissCallConfirm = () => {
   if (!isStrayRepeatTap(confirmOpenedAtMs, 500, 'No, go back')) window.dismissCallConfirm();
@@ -711,9 +718,11 @@ window.tapCancelOutgoingCall = () => {
 let noAnswerMember = null;
 let noAnswerTimer = null;
 let noAnswerShownAtMs = 0;
+const noAnswerIsShowing = () => $('no-answer-modal')?.style.display === 'flex';
 function hideNoAnswerScreen() {
   clearTimeout(noAnswerTimer);
   noAnswerMember = null;
+  if (noAnswerIsShowing()) state.screenClosedAtMs = Date.now();
   if ($('no-answer-modal')) $('no-answer-modal').style.display = 'none';
 }
 function showNoAnswerScreen(member, wasDeclined = false) {
@@ -957,7 +966,7 @@ let telegramBurstRunning = false;
 async function sendSingleTelegramRing(member, step, max, burstToken) {
   const answerUrl = `${window.location.origin + window.location.pathname}?role=family&id=${encodeURIComponent(member.id)}&key=${encodeURIComponent(SERVICE_TOKEN)}&answer=true`;
   try {
-    if ($('outbound-sub')) $('outbound-sub').innerText = `Ringing their mobile now (${step}/${max})...`;
+    if (step === 4 && $('outbound-sub')) $('outbound-sub').innerText = 'Still ringing. Please keep waiting.';
     const res = await fetch(CONFIG.googleScriptUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -981,6 +990,45 @@ async function sendSingleTelegramRing(member, step, max, burstToken) {
   } catch (_) {}
 }
 
+// The ringing sound Nana hears while she waits for someone to answer, softer than an incoming call
+let ringbackTimer = null;
+let ringbackGain = null;
+function startRingback() {
+  stopRingback();
+  const vol = Math.min(1, Math.max(0.2, (Number(settings.ringVolume) || 85) / 100)) * 0.3;
+  const ring = () => {
+    if (state.currentState !== 'calling_family') return stopRingback();
+    if (audioCtx.state !== 'running') {
+      audioCtx.resume().catch(() => {});
+      return;
+    }
+    ringbackGain?.disconnect();
+    ringbackGain = audioCtx.createGain();
+    ringbackGain.gain.value = vol;
+    ringbackGain.connect(audioCtx.destination);
+    const now = audioCtx.currentTime + 0.02;
+    [0, 0.6].forEach(offset => [400, 450].forEach(freq => {
+      const osc = audioCtx.createOscillator();
+      osc.frequency.value = freq;
+      osc.connect(ringbackGain);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.4);
+    }));
+  };
+  // Let "Ringing Phil now, please wait" finish first
+  ringbackTimer = setTimeout(() => {
+    ring();
+    ringbackTimer = setInterval(ring, 3000);
+  }, settings.voicePrompts ? 4500 : 300);
+}
+function stopRingback() {
+  clearTimeout(ringbackTimer);
+  clearInterval(ringbackTimer);
+  ringbackTimer = null;
+  ringbackGain?.disconnect();
+  ringbackGain = null;
+}
+
 function startTelegramRingBurst(member) {
   stopTelegramRingBurst();
   const burstToken = ++telegramBurstToken;
@@ -1000,6 +1048,7 @@ function startTelegramRingBurst(member) {
 }
 
 function stopTelegramRingBurst() {
+  stopRingback();
   telegramBurstRunning = false;
   telegramBurstToken++;
   clearInterval(telegramBurstInterval);
@@ -1602,9 +1651,10 @@ async function startCallFromNana(member) {
   const img = $('outbound-photo');
   img.onerror = () => { img.src = member.fallback; };
   img.src = member.photo;
-  $('outbound-title').innerText = `Calling ${member.name}...`;
+  $('outbound-title').innerText = `Ringing ${member.name}…`;
+  $('outbound-sub').innerText = 'Please wait. It can take a minute for them to answer.';
   showScreen('outbound-screen');
-  speakMsg(`Calling ${member.spokenName} now. Please wait.`);
+  speakMsg(`Ringing ${member.spokenName} now. Please wait, it can take a minute.`);
 
   try {
     await clearMissedCallsForMember(member.id);
@@ -1623,6 +1673,7 @@ async function startCallFromNana(member) {
     return;
   }
   startTelegramRingBurst(member);
+  startRingback();
   clearTimeout(outboundTimeout);
   outboundTimeout = setTimeout(async () => {
     if (state.currentState === 'calling_family') {
@@ -1773,7 +1824,10 @@ async function executeEndCallCleanup() {
   flushNanaCallEndedDiag();
   if (role === 'family') {
     showScreen('family-screen');
-  } else if (state.returnToVideoAfterCall) {
+    return;
+  }
+  state.screenClosedAtMs = Date.now();
+  if (state.returnToVideoAfterCall) {
     state.returnToVideoAfterCall = false;
     showScreen('video-screen');
     hooks.openVideoScreen?.();

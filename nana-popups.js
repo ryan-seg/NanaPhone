@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast, runTransaction } from "./nana-core.js?v=2.9.49";
+import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast, runTransaction } from "./nana-core.js?v=2.9.50";
 
 const {
   SERVICE_TOKEN, PORTAL_NODE_ID, GOOGLE_SCRIPT_URL,
@@ -703,6 +703,7 @@ function showImportantMessage(msg) {
 }
 
 window.acknowledgeImportantMessage = () => {
+  state.screenClosedAtMs = Date.now();
   const msg = getPendingImportantMessage();
   if (!msg || msg.key !== shownImportantKey) return;
   // The pop-up can appear under a finger already on its way down: that must not count as reading it
@@ -913,6 +914,7 @@ window.submitNanaQuestionAnswer = async (choice) => {
   activeQuestionData = { ...activeQuestionData, status: 'answered' };
   const yesBtnCenter = choice === 'YES' ? getElementCenter(document.querySelector('#nana-question-modal .q-yes-btn')) : null;
   $('nana-question-modal').style.display = 'none';
+  state.screenClosedAtMs = Date.now();
   if (popupShownAtMs > 0) {
     const hesitateSec = Math.round((Date.now() - popupShownAtMs) / 1000);
     popupShownAtMs = 0;
