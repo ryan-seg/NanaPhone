@@ -2904,7 +2904,8 @@ window.startNanaVoiceRecording = async () => {
     speakRecordingPrompt();
     let firstPromptOver = false;
     try {
-      const vadBuf = new Uint8Array(recMicAnalyser.fftSize);
+      // Float samples: 8-bit ones round a quiet room up to about 0.0055, which raised the bar for soft speech
+      const vadBuf = new Float32Array(recMicAnalyser.fftSize);
       const quietRmsWindow = [];
       const activeWindow = [];
       let activeWindowSum = 0;
@@ -2920,11 +2921,10 @@ window.startNanaVoiceRecording = async () => {
           firstPromptOver = true;
           recNoSpeechStartMs = Date.now();
         }
-        recMicAnalyser.getByteTimeDomainData(vadBuf);
+        recMicAnalyser.getFloatTimeDomainData(vadBuf);
         let sumSq = 0;
         for (let i = 0; i < vadBuf.length; i++) {
-          const d = (vadBuf[i] - 128) / 128;
-          sumSq += d * d;
+          sumSq += vadBuf[i] * vadBuf[i];
         }
         const rms = Math.sqrt(sumSq / vadBuf.length);
         recRmsSum += rms;
