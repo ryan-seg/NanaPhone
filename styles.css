@@ -1,5 +1,5 @@
 :root {
-  --nana-styles-version: "2.9.53";
+  --nana-styles-version: "2.9.54";
   --bg-main: #090d16; --bg-panel: #17212b; --bg-card: #1e293b; --bg-nameplate: #0f172a;
   --text-main: #ffffff; --text-accent: #fef08a; --text-muted: #cbd5e1;
   --border-main: #94a3b8; --border-accent: #facc15;
@@ -417,8 +417,15 @@ body.role-family #chat-photo-browser-overlay { padding: 14px 16px 20px 16px; }
 .cpb-nav-btn:disabled { opacity: 0.32; filter: grayscale(0.6); cursor: default; }
 
 #senior-onscreen-keyboard { display: none; width: 100%; flex: 1; min-height: 0; flex-direction: column; justify-content: space-between; gap: 0; background: var(--bg-panel); padding: 4px 8px 34px 8px; border-top: 4px solid var(--border-accent); z-index: 25; }
-#senior-onscreen-keyboard, #senior-onscreen-keyboard button, .tg-composer-area, .tg-text-display, .tg-send-btn, #nana-reply-chooser-overlay, #nana-reply-chooser-overlay button, #nana-voice-record-overlay, #nana-voice-record-overlay button, #nana-question-modal button, #confirm-modal button, #no-answer-modal button, #outbound-screen button, #radio-screen button, .message-ticker-bar, .header-bar .nav-pill-btn, .nana-top-nav .nav-pill-btn, .tg-header .nav-pill-btn, .ch-key-btn, .chat-photos-btn, .cpb-close-btn, .cpb-nav-btn {
+#senior-onscreen-keyboard, #senior-onscreen-keyboard button, .tg-composer-area, .tg-send-btn, #nana-reply-chooser-overlay, #nana-reply-chooser-overlay button, #nana-voice-record-overlay, #nana-voice-record-overlay button, #nana-question-modal button, #confirm-modal button, #no-answer-modal button, #outbound-screen button, #radio-screen button, .message-ticker-bar, .header-bar .nav-pill-btn, .nana-top-nav .nav-pill-btn, .tg-header .nav-pill-btn, .ch-key-btn, .chat-photos-btn, .cpb-close-btn, .cpb-nav-btn {
   touch-action: none;
+}
+.tg-text-display {
+  touch-action: pan-x;
+}
+#ringing-screen:active .giant-btn {
+  transform: scale(0.97);
+  filter: brightness(1.1);
 }
 .feather-tap-flash {
   filter: brightness(1.22);
@@ -1048,6 +1055,7 @@ body.evening-calm-mode.evening-warm-tint #evening-calm-tint {
 }
 .fm-member-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   background: #0f172a;
@@ -1120,7 +1128,7 @@ body.evening-calm-mode.evening-warm-tint #evening-calm-tint {
   position: fixed;
   inset: 0;
   background: rgba(2, 6, 23, 0.92);
-  z-index: 330;
+  z-index: 10010;
   align-items: center;
   justify-content: center;
   padding: 16px;

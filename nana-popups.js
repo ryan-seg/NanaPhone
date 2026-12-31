@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast, runTransaction } from "./nana-core.js?v=2.9.53";
+import { $, NanaCore, esc, askNana, ref, set, update, push, onValue, query, limitToLast, runTransaction } from "./nana-core.js?v=2.9.54";
 
 const {
   SERVICE_TOKEN, PORTAL_NODE_ID, GOOGLE_SCRIPT_URL,
@@ -671,7 +671,28 @@ const listImportantMessages = () => Object.entries(importantMessages)
   .filter(m => m.text)
   .sort((a, b) => (a.showAt || a.sentAt || 0) - (b.showAt || b.sentAt || 0));
 
-const isStillScheduled = (m) => m.status === 'scheduled' && Number(m.showAt) > Date.now();
+let ackInFlightKey = null;
+const getServerNowMs = () => (typeof NanaCore.serverNow === 'function' ? NanaCore.serverNow() : Date.now());
+
+function isBlockingNanaOverlayOpen() {
+  const ids = [
+    'confirm-modal', 'no-answer-modal', 'nana-voice-record-overlay',
+    'nana-reply-chooser-overlay', 'chat-photo-browser-overlay', 'care-home-staff-modal'
+  ];
+  return ids.some(id => {
+    const el = $(id);
+    if (!el) return false;
+    return el.style.display === 'flex' || el.style.display === 'block';
+  });
+}
+
+window.hideImportantMessageForCall = () => {
+  shownImportantKey = null;
+  const modal = $('nana-question-modal');
+  if (modal) modal.style.display = 'none';
+};
+
+const isStillScheduled = (m) => m.status === 'scheduled' && Number(m.showAt) > getServerNowMs();
 const isWaitingForNana = (m) => m.status === 'pending' || (m.status === 'scheduled' && !isStillScheduled(m));
 
 function getPendingImportantMessage() {
@@ -680,6 +701,10 @@ function getPendingImportantMessage() {
 
 function showImportantMessage(msg) {
   const modal = $('nana-question-modal');
+  if (isBlockingNanaOverlayOpen()) {
+    modal.style.display = 'none';
+    return;
+  }
   if (msg.key !== shownImportantKey) {
     shownImportantKey = msg.key;
     importantShownAtMs = Date.now();
@@ -705,32 +730,48 @@ function showImportantMessage(msg) {
 window.acknowledgeImportantMessage = () => {
   state.screenClosedAtMs = Date.now();
   const msg = getPendingImportantMessage();
-  if (!msg || msg.key !== shownImportantKey) return;
+  if (!msg || msg.key !== shownImportantKey || ackInFlightKey === msg.key) return;
   // The pop-up can appear under a finger already on its way down: that must not count as reading it
   const gapMs = Date.now() - importantShownAtMs;
   if (gapMs < 1200) {
     NanaCore.logUxFriction?.('guard_reject', 'important_message_guard', { gapMs, minGapMs: 1200 });
     return;
   }
+  ackInFlightKey = msg.key;
   importantAckAtMs = Date.now();
   state.lastActivityOrCallMs = importantAckAtMs;
   NanaCore.markDiagMeaningfulAction?.();
   NanaCore.logDiagEvent?.('chat', 'important_read', msg.private ? 'Private message' : `From ${msg.from || 'Family'}`, { dur: gapMs / 1000 });
   window.wakeScreenAndResetDimTimer?.();
-  update(ref(db, `${basePath}/importantMessages/${msg.key}`), { status: 'read', readAt: importantAckAtMs }).catch(() => {});
-  if (settings.speakQuestions) window.speakNote?.(`Thank you. ${msg.from || 'Your family'} will know you've read it.`);
+  const modal = $('nana-question-modal');
+  if (modal) modal.style.display = 'none';
+  shownImportantKey = null;
+  runTransaction(ref(db, `${basePath}/importantMessages/${msg.key}`), cur => {
+    if (!cur || !isWaitingForNana(cur)) return;
+    return { ...cur, status: 'read', readAt: importantAckAtMs };
+  }).catch(() => {}).finally(() => {
+    if (ackInFlightKey === msg.key) ackInFlightKey = null;
+  });
+  if (settings.speakQuestions && !NanaCore.isCurrentlyInNightWindow?.()) {
+    window.speakNote?.(`Thank you. ${msg.from || 'Your family'} will know you've read it.`);
+  }
 };
 
-window.sendImportantMessageToNana = () => {
+window.sendImportantMessageToNana = async () => {
   const input = $('fam-important-input');
   const text = (input?.value || '').trim();
   if (!text) return alert('Please type a message for Nana first.');
-  const now = Date.now();
-  push(refs.importantMessages, {
-    text, from: NanaCore.senderName || senderName || 'Family', fromId: activeFamilyMember.id, status: 'pending', sentAt: now,
-    private: $('fam-important-visibility').value === 'private'
-  }).catch(() => alert('Sorry, that message could not be sent. Please try again.'));
-  input.value = '';
+  const now = getServerNowMs();
+  try {
+    await push(refs.importantMessages, {
+      text, from: NanaCore.senderName || senderName || 'Family', fromId: activeFamilyMember.id, status: 'pending', sentAt: now,
+      private: $('fam-important-visibility').value === 'private'
+    });
+    if (input) input.value = '';
+  } catch (_) {
+    alert('Sorry, that message could not be sent. Please try again.');
+    return;
+  }
   // Keep a month of finished messages
   const old = listImportantMessages().filter(m => ['read', 'removed'].includes(m.status) && (m.showAt || m.sentAt || 0) < now - 30 * 864e5);
   if (old.length) update(refs.importantMessages, Object.fromEntries(old.map(m => [m.key, null]))).catch(() => {});
@@ -811,16 +852,21 @@ window.saveScheduledMessage = async () => {
   const showAt = new Date($('sched-msg-time').value).getTime();
   if (!text) return alert('Please type a message for Nana first.');
   if (!Number.isFinite(showAt)) return alert('Please choose a date and time.');
-  if (showAt <= Date.now()) return alert('That time has already passed. Please choose a later one.');
+  if (showAt <= getServerNowMs()) return alert('That time has already passed. Please choose a later one.');
   const isPrivate = $('sched-msg-visibility').value === 'private';
   if (editingScheduledKey) {
     if (!await changeScheduledMessage(editingScheduledKey, cur => ({ ...cur, text, showAt, private: isPrivate }))) return;
   } else {
-    push(refs.importantMessages, {
-      text, showAt, private: isPrivate, status: 'scheduled', sentAt: Date.now(),
-      from: NanaCore.senderName || senderName || 'Family', fromId: activeFamilyMember.id
-    }).catch(() => alert('Sorry, that message could not be scheduled. Please try again.'));
-    if ($('fam-important-input').value.trim() === text) $('fam-important-input').value = '';
+    try {
+      await push(refs.importantMessages, {
+        text, showAt, private: isPrivate, status: 'scheduled', sentAt: getServerNowMs(),
+        from: NanaCore.senderName || senderName || 'Family', fromId: activeFamilyMember.id
+      });
+      if ($('fam-important-input').value.trim() === text) $('fam-important-input').value = '';
+    } catch (_) {
+      alert('Sorry, that message could not be scheduled. Please try again.');
+      return;
+    }
   }
   window.resetScheduleForm();
 };
@@ -877,7 +923,9 @@ function renderFamilyImportantMessages() {
   const save = (m, patch) => update(ref(db, `${basePath}/importantMessages/${m.key}`), patch).catch(() => {});
 
   box.innerHTML = all.length ? '' : '<div style="color:#94a3b8;font-size:0.84rem;padding:6px;">No important messages sent yet.</div>';
-  all.slice(-5).reverse().forEach(m => {
+  const waitingList = all.filter(isWaitingForNana);
+  const doneList = all.filter(m => !isWaitingForNana(m)).slice(-5).reverse();
+  [...waitingList, ...doneList].forEach(m => {
     const badge = m.status === 'read' ? `<span style="color:#4ade80;">✅ Nana pressed Okay, ${formatQuestionTimestamp(m.readAt)}</span>`
       : m.status === 'removed' ? '<span style="color:#94a3b8;">✖ Removed before she read it</span>'
       : '<span style="color:#facc15;">⏳ Waiting for Nana to press Okay</span>';
@@ -891,7 +939,12 @@ function renderFamilyImportantMessages() {
       ${isWaitingForNana(m) && (isMyMessage(m) || isAdminFamilyMember) ? '<button type="button" class="fam-q-mini-btn" style="background:#7f1d1d;border-color:#f87171;padding:6px 10px;">✖ Remove</button>' : ''}
     `;
     const btn = row.querySelector('button');
-    if (btn) btn.onclick = () => save(m, { status: 'removed', removedAt: Date.now() });
+    if (btn) btn.onclick = () => {
+      runTransaction(ref(db, `${basePath}/importantMessages/${m.key}`), cur => {
+        if (!cur || !isWaitingForNana(cur)) return;
+        return { ...cur, status: 'removed', removedAt: getServerNowMs() };
+      }).catch(() => {});
+    };
     box.appendChild(row);
   });
 
@@ -1119,10 +1172,10 @@ function showNanaQuestionPopup() {
     $('q-popup-text').innerText = q.question;
     modal.style.display = 'flex';
     if (q.id !== lastHandledQuestionId) {
-      lastHandledQuestionId = q.id;
-      try { if (q.id) localStorage.setItem('nana_last_handled_qid', String(q.id)); } catch (_) {}
       const inNight = !!NanaCore.isCurrentlyInNightWindow?.();
       if (!inNight) {
+        lastHandledQuestionId = q.id;
+        try { if (q.id) localStorage.setItem('nana_last_handled_qid', String(q.id)); } catch (_) {}
         window.wakeFromNightMode?.();
         hooks.startNormalDimCountdownOnPause?.();
         if (!isSilent) {

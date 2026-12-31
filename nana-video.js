@@ -1,4 +1,4 @@
-import { $, NanaCore, esc, askNana, update, push, onValue } from "./nana-core.js?v=2.9.53";
+import { $, NanaCore, esc, askNana, update, push, onValue } from "./nana-core.js?v=2.9.54";
 
 const { role, isAdminFamilyMember, senderName, refs, settings, state, hooks, showScreen, CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID } = NanaCore;
 // Strictly limit queue editing/adding/deleting/sorting to Admin (Ryan); other family members can only Play, Pause & Make Active
@@ -13,6 +13,7 @@ if ($('btn-toggle-admin-drawer')) {
 let editingQueueIndex = null;
 let selectedFamilyQueueIdx = null; // Local selection in Family/Admin UI (does NOT change Nana's active episode)
 let loadedVideoItemId = null;      // Tracks the exact episode ID currently loaded in <video>
+let localPlayRequestedItemId = null; // Tracks local Play before Firebase echoes state='playing'
 let lastLoadedVideoUrl = "";
 let lastLoadedSubUrl = "";
 let activeSubBlobUrl = null;
@@ -209,6 +210,7 @@ function loadQueueItemIntoVideoElement(item, forceSubReload = false) {
   if (!videoEl || !item || !item.url) return;
   if (lastLoadedVideoUrl !== item.url || loadedVideoItemId !== item.id || !videoEl.getAttribute('src')) {
     playAttemptToken++;
+    if (loadedVideoItemId !== item.id) localPlayRequestedItemId = null;
     clearTimeout(videoRetryTimer);
     videoRetryTimer = null;
     if (lastLoadedVideoUrl !== item.url && item.id) {
@@ -289,9 +291,10 @@ export function syncVideoUI(customStatusMessage = null) {
   const curItem = getCurrentQueueItem();
   const lowPowerBlocked = role === 'nana' && !!NanaCore.isVideoBlockedByLowPower?.();
   const playing = !!(videoEl && !videoEl.paused && !videoEl.ended && curItem && !lowPowerBlocked);
+  const buffering = !!(playing && videoEl.readyState < 3);
   const overlay = $('video-tap-overlay'), icon = $('video-overlay-icon'), main = $('video-overlay-main'), sub = $('video-overlay-sub'), btn = $('btn-bottom-video-toggle');
 
-  $('video-screen')?.classList.toggle('video-is-playing', playing && !customStatusMessage);
+  $('video-screen')?.classList.toggle('video-is-playing', playing && !buffering && !customStatusMessage);
 
   if ($('video-title-banner')) {
     $('video-title-banner').innerText = curItem
@@ -310,8 +313,13 @@ export function syncVideoUI(customStatusMessage = null) {
     if (icon) icon.innerText = '🎬';
     if (main) main.innerText = 'No videos in queue yet';
     if (sub) sub.innerText = 'Family can select a video for you from their phone';
-  } else if (playing && !customStatusMessage) {
+  } else if (playing && !buffering && !customStatusMessage) {
     overlay?.classList.add('playing-hidden');
+  } else if (buffering && !customStatusMessage) {
+    overlay?.classList.remove('playing-hidden');
+    if (icon) icon.innerText = '⏳';
+    if (main) main.innerText = `Loading "${curItem.item.title || 'Video'}"...`;
+    if (sub) sub.innerText = 'Please wait a moment while the video loads';
   } else {
     overlay?.classList.remove('playing-hidden');
     const rem = getSavedTimeForItem(curItem.item, curItem.index);
@@ -416,6 +424,7 @@ function startOrResumeVideo() {
   loadQueueItemIntoVideoElement(item);
   const myPlayToken = ++playAttemptToken;
   videoStartupPendingSinceMs = Date.now();
+  if (role === 'nana') localPlayRequestedItemId = item.id;
 
   const targetResume = getSavedTimeForItem(item, index);
   const applySeek = () => {
@@ -617,7 +626,7 @@ async function handleVideoEndedOnNana() {
 }
 
 function notifyRyanBrokenVideo(item, index, reason = 'not playing') {
-  if (!item || notifiedBrokenVideoIds.has(item.id)) return;
+  if (!item || notifiedBrokenVideoIds.has(item.id) || NanaCore.isTelemetryPaused?.()) return;
   notifiedBrokenVideoIds.add(item.id);
   const title = item.title || `Video ${index + 1}`;
   NanaCore.logDiagEvent?.('err', 'vid_issue', `${title}: ${reason}`);
@@ -633,9 +642,11 @@ function notifyRyanBrokenVideo(item, index, reason = 'not playing') {
 async function handleBrokenOrStalledVideo(reason = 'view time not advancing') {
   if (role !== 'nana' || isHandlingVideoEnd) return;
   const curItem = getCurrentQueueItem();
-  if (!curItem || state.streamData.state !== 'playing') return;
+  const isActiveAttempt = curItem && (state.streamData.state === 'playing' || localPlayRequestedItemId === curItem.item.id);
+  if (!isActiveAttempt) return;
   if (state.currentState && state.currentState !== 'idle') return;
 
+  localPlayRequestedItemId = null;
   clearTimeout(videoRetryTimer);
   videoRetryTimer = null;
   isHandlingVideoEnd = true;
@@ -688,7 +699,7 @@ if (role === 'nana' && videoEl) {
       !videoEl.paused &&
       !NanaCore.isVideoBlockedByLowPower?.() &&
       curItem &&
-      state.streamData.state === 'playing' &&
+      (state.streamData.state === 'playing' || localPlayRequestedItemId === curItem.item.id) &&
       $('video-screen')?.classList.contains('active') &&
       (!state.currentState || state.currentState === 'idle') &&
       !isHandlingVideoEnd &&
@@ -730,7 +741,9 @@ if (role === 'nana' && videoEl) {
 
 function attemptVideoAutoRetryOrSkip(curItem, reason = 'Could not load video file') {
   if (role !== 'nana' || isHandlingVideoEnd) return false;
-  if (!curItem || state.streamData.state !== 'playing') return false;
+  if (videoRetryTimer) return true;
+  const isActiveAttempt = curItem && (state.streamData.state === 'playing' || localPlayRequestedItemId === curItem.item.id);
+  if (!isActiveAttempt) return false;
   if (state.currentState && state.currentState !== 'idle') return false;
 
   const retriesSoFar = videoRetryCountInRun.get(curItem.item.id) || 0;
@@ -742,7 +755,8 @@ function attemptVideoAutoRetryOrSkip(curItem, reason = 'Could not load video fil
     videoRetryTimer = setTimeout(() => {
       videoRetryTimer = null;
       const stillSame = getCurrentQueueItem();
-      if (!stillSame || stillSame.item.id !== curItem.item.id || state.streamData.state !== 'playing') return;
+      const stillActive = stillSame && (state.streamData.state === 'playing' || localPlayRequestedItemId === stillSame.item.id);
+      if (!stillActive || stillSame.item.id !== curItem.item.id) return;
       resetVideoWatchdog(-1);
       try {
         videoEl.load();
@@ -1176,6 +1190,7 @@ if (role === 'nana') {
 
 onValue(refs.videoStream, snap => {
   const prevItem = getCurrentQueueItem();
+  const prevStreamState = state.streamData?.state;
   state.streamData = normalizeStreamData(snap.val());
   const curItem = getCurrentQueueItem();
 
@@ -1217,7 +1232,7 @@ onValue(refs.videoStream, snap => {
       if (videoEl?.paused || urlChanged || idChanged) startOrResumeVideo();
     } else if (state.streamData.state === 'paused') {
       if (videoEl && !videoEl.paused) videoEl.pause();
-      else startNormalDimCountdownOnPause();
+      else if (prevStreamState === 'playing') startNormalDimCountdownOnPause();
     }
     syncVideoUI();
   }

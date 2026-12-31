@@ -1,9 +1,9 @@
 import {
   $, NanaCore, esc, ref, set, update, push, onValue, remove, runTransaction, query, limitToFirst
-} from "./nana-core.js?v=2.9.53";
-import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.53";
-import { startCallSoundMeter } from "./nana-callsound.js?v=2.9.53";
-import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.53";
+} from "./nana-core.js?v=2.9.54";
+import { updateClock, isCurrentlyInNightWindow, isHiddenFromNana } from "./nana-settings.js?v=2.9.54";
+import { startCallSoundMeter } from "./nana-callsound.js?v=2.9.54";
+import { createSpiderSolitaire } from "./games/spider-solitaire.js?v=2.9.54";
 
 const {
   CONFIG, SERVICE_TOKEN, TEST_MODE, PORTAL_NODE_ID,
@@ -70,19 +70,32 @@ function syncRemoteVoiceFilter(aTrack, ra) {
     if (ra) {
       ra.muted = false;
       ra.volume = getCallRemoteAudioVol();
+      if (ra.paused && ra.srcObject) ra.play().catch(() => {});
     }
     return false;
   }
+  const activateFilteredOutput = (nodes) => {
+    if (!nodes || remoteVoiceFilterNodes !== nodes) return;
+    if (!nodes.connectedToDest) {
+      try {
+        nodes.gain.connect(ctx.destination);
+        nodes.connectedToDest = true;
+      } catch (_) {}
+    }
+    if (ra) ra.muted = true;
+  };
   if (remoteVoiceFilterNodes?.track === aTrack) {
     if (ctx.state === 'running') {
-      if (ra) ra.muted = true;
+      activateFilteredOutput(remoteVoiceFilterNodes);
     } else {
       if (ra) {
         ra.muted = false;
         ra.volume = getCallRemoteAudioVol();
       }
       ctx.resume().then(() => {
-        if (remoteVoiceFilterNodes?.track === aTrack && ctx.state === 'running' && ra) ra.muted = true;
+        if (remoteVoiceFilterNodes?.track === aTrack && ctx.state === 'running') {
+          activateFilteredOutput(remoteVoiceFilterNodes);
+        }
       }).catch(() => {});
     }
     return true;
@@ -121,18 +134,20 @@ function syncRemoteVoiceFilter(aTrack, ra) {
     presence.connect(lp);
     lp.connect(comp);
     comp.connect(gain);
-    gain.connect(ctx.destination);
 
-    remoteVoiceFilterNodes = { track: aTrack, source, hp, presence, lp, comp, gain };
+    const nodes = { track: aTrack, source, hp, presence, lp, comp, gain, connectedToDest: false };
+    remoteVoiceFilterNodes = nodes;
     if (ctx.state === 'running') {
-      if (ra) ra.muted = true;
+      activateFilteredOutput(nodes);
     } else {
       if (ra) {
         ra.muted = false;
         ra.volume = getCallRemoteAudioVol();
       }
       ctx.resume().then(() => {
-        if (remoteVoiceFilterNodes?.track === aTrack && ctx.state === 'running' && ra) ra.muted = true;
+        if (remoteVoiceFilterNodes === nodes && ctx.state === 'running') {
+          activateFilteredOutput(nodes);
+        }
       }).catch(() => {});
     }
     return true;
@@ -163,6 +178,7 @@ function applyDailyNoiseCancellationSetting(co) {
     })
     .catch((err) => {
       if (callObject !== co) return;
+      lastAppliedCallNoiseCancel = false;
       logCall('noise-cancel-fallback', err?.message || err?.errorMsg || '');
       if (role === 'nana') {
         NanaCore.logDiagEvent?.('call', 'noise_cancel_fallback', String(err?.message || err?.errorMsg || 'unavailable').slice(0, 80));
@@ -229,9 +245,15 @@ function silenceAllBackgroundMediaOnTablet() {
       legacyRing.loop = false;
       legacyRing.removeAttribute('src');
     }
+    window.stopChatVoiceAudio?.();
     window.speechSynthesis?.cancel();
     stopRingingUI();
   } catch (_) {}
+}
+
+function setCallStatusPill(txt) {
+  const pill = $('call-status-pill');
+  if (pill && txt) pill.innerText = txt;
 }
 
 // Synchronous Audio Pre-Unlock (Run during physical Answer/Call tap AFTER any confirm() dialog)
@@ -512,6 +534,10 @@ hooks.onSettingsChanged.push(() => {
     const ra = $('remote-audio');
     const aTrack = ra?.srcObject?.getAudioTracks?.()?.[0];
     if (aTrack) syncRemoteVoiceFilter(aTrack, ra);
+    if (settings.callSoundAnalysis === false && finishSoundMeter) {
+      try { finishSoundMeter(); } catch (_) {}
+      finishSoundMeter = null;
+    }
   }
 });
 
@@ -801,6 +827,7 @@ window.remoteSetEntertainment = async (key) => {
 let radioStartedAtMs = 0;
 
 window.stopRadioAndSync = async (sync = true) => {
+  const wasPlaying = !!(state.isRadioPlaying || radioStartedAtMs > 0);
   if (role === 'nana' && radioStartedAtMs > 0) {
     const durSec = Math.round((Date.now() - radioStartedAtMs) / 1000);
     radioStartedAtMs = 0;
@@ -814,7 +841,9 @@ window.stopRadioAndSync = async (sync = true) => {
   }
   updateRadioButtonsUI(false);
   window.wakeScreenAndResetDimTimer?.();
-  if (sync) await set(refs.entertainment, { activeKey: "off", title: "Off", timestamp: Date.now() });
+  if (sync && wasPlaying) {
+    await set(refs.entertainment, { activeKey: "off", title: "Off", timestamp: Date.now() }).catch(() => {});
+  }
 };
 
 function startLocalRadioStream() {
@@ -835,6 +864,7 @@ function startLocalRadioStream() {
   }).catch((err) => {
     state.isRadioPlaying = false;
     updateRadioButtonsUI(false);
+    set(refs.entertainment, { activeKey: "off", title: "Off", timestamp: Date.now() }).catch(() => {});
     if (role === 'nana') {
       NanaCore.logDiagEvent?.('err', 'radio_error', err?.message || 'Classic FM play failed');
     }
@@ -869,15 +899,23 @@ onValue(refs.entertainment, snap => {
 });
 
 // --- 5. RINGTONE SYNTHESIZER (WITH HTML5 WAV FALLBACK) & 6-STAGE TELEGRAM RING BURST ---
+let ringSynthGain = null;
+let ringPlayGen = 0;
+
 function playNote(freq, start, dur, type = 'sine', baseGain = 0.6, vol = 85) {
-  if (audioCtx.state === 'suspended') audioCtx.resume();
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  if (!ringSynthGain) {
+    ringSynthGain = audioCtx.createGain();
+    ringSynthGain.gain.value = 1;
+    ringSynthGain.connect(audioCtx.destination);
+  }
   const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
   osc.type = type;
   osc.frequency.setValueAtTime(freq, start);
   gain.gain.setValueAtTime(baseGain * (vol / 100), start);
   gain.gain.exponentialRampToValueAtTime(0.008, start + dur);
   osc.connect(gain);
-  gain.connect(audioCtx.destination);
+  gain.connect(ringSynthGain);
   osc.start(start);
   osc.stop(start + dur);
 }
@@ -906,52 +944,73 @@ function getFallbackRingWavUrl() {
 }
 
 export function playSelectedRingtoneAudio(tone, vol = 85, isPreview = false) {
+  const safeTone = String(tone || 'uk-phone');
   const safeVol = Math.min(1.0, Math.max(0.25, (Number(vol) || 85) / 100));
   clearTimeout(ringPreviewStopTimer);
+  const myGen = isPreview ? ++ringPlayGen : ringPlayGen;
 
-  if (tone.endsWith('.mp3')) {
+  const stopActiveMp3 = () => {
+    if (activeMp3Ringtone) {
+      activeMp3Ringtone.onended = null;
+      activeMp3Ringtone.onerror = null;
+      activeMp3Ringtone.pause();
+      activeMp3Ringtone.currentTime = 0;
+      activeMp3Ringtone = null;
+    }
+  };
+
+  const playFallbackWav = (loopFlag) => {
+    if (myGen !== ringPlayGen) return;
+    stopActiveMp3();
+    const el = new Audio(getFallbackRingWavUrl());
+    el.volume = safeVol;
+    el.loop = !!loopFlag;
+    el.onended = () => { if (activeMp3Ringtone === el) activeMp3Ringtone = null; };
+    el.onerror = () => { if (activeMp3Ringtone === el) activeMp3Ringtone = null; };
+    activeMp3Ringtone = el;
+    el.play().catch(() => { if (activeMp3Ringtone === el) activeMp3Ringtone = null; });
+  };
+
+  if (safeTone.endsWith('.mp3')) {
     if (activeMp3Ringtone && !isPreview) return;
-    activeMp3Ringtone?.pause();
-    activeMp3Ringtone = new Audio(tone);
-    activeMp3Ringtone.volume = safeVol;
-    activeMp3Ringtone.loop = !isPreview;
-    activeMp3Ringtone.play().catch(() => {});
+    stopActiveMp3();
+    const el = new Audio(safeTone);
+    el.volume = safeVol;
+    el.loop = !isPreview;
+    el.onended = () => { if (activeMp3Ringtone === el) activeMp3Ringtone = null; };
+    el.onerror = () => {
+      if (activeMp3Ringtone === el) activeMp3Ringtone = null;
+      if (myGen === ringPlayGen) playFallbackWav(!isPreview);
+    };
+    activeMp3Ringtone = el;
+    el.play().catch(() => {
+      if (activeMp3Ringtone === el) activeMp3Ringtone = null;
+      if (myGen === ringPlayGen) playFallbackWav(!isPreview);
+    });
     if (isPreview) {
-      ringPreviewStopTimer = setTimeout(() => {
-        if (activeMp3Ringtone) {
-          activeMp3Ringtone.pause();
-          activeMp3Ringtone.currentTime = 0;
-          activeMp3Ringtone = null;
-        }
-      }, 4500);
+      ringPreviewStopTimer = setTimeout(stopActiveMp3, 4500);
     }
     return;
   }
 
   const playSynthOrFallback = () => {
+    if (myGen !== ringPlayGen) return;
     if (audioCtx.state !== 'running') {
       if (!activeMp3Ringtone || isPreview) {
-        activeMp3Ringtone?.pause();
-        activeMp3Ringtone = new Audio(getFallbackRingWavUrl());
-        activeMp3Ringtone.volume = safeVol;
-        activeMp3Ringtone.loop = false; // Ring interval triggers each burst cleanly without double-looping
-        activeMp3Ringtone.play().catch(() => {});
+        playFallbackWav(false);
+        if (isPreview) ringPreviewStopTimer = setTimeout(stopActiveMp3, 4500);
       }
       return;
     }
 
     // Ensure fallback WAV is stopped if WebAudio is now running so two ringtones never overlap
-    if (activeMp3Ringtone) {
-      activeMp3Ringtone.pause();
-      activeMp3Ringtone.currentTime = 0;
-      activeMp3Ringtone = null;
-    }
+    stopActiveMp3();
 
     const now = audioCtx.currentTime;
-    if (tone === 'uk-phone') [0, 0.55].forEach(o => { playNote(400, now + o, 0.35, 'square', 0.45, vol); playNote(450, now + o, 0.35, 'square', 0.45, vol); });
-    else if (tone === 'westminster') [[329.63,0,0.35],[415.3,0.35,0.35],[369.99,0.7,0.35],[246.94,1.05,0.65]].forEach(([f,o,d]) => playNote(f, now + o, d, 'triangle', 0.8, vol));
-    else if (tone === 'marimba') [[523.25,0,0.25],[659.25,0.22,0.25],[783.99,0.44,0.25],[1046.5,0.66,0.55]].forEach(([f,o,d]) => playNote(f, now + o, d, 'sine', 0.8, vol));
-    else if (tone === 'bell') [0, 0.35, 0.7].forEach(o => { playNote(880, now + o, 0.28, 'sine', 0.75, vol); playNote(1760, now + o, 0.28, 'triangle', 0.5, vol); });
+    if (safeTone === 'uk-phone') [0, 0.55].forEach(o => { playNote(400, now + o, 0.35, 'square', 0.45, vol); playNote(450, now + o, 0.35, 'square', 0.45, vol); });
+    else if (safeTone === 'westminster') [[329.63,0,0.35],[415.3,0.35,0.35],[369.99,0.7,0.35],[246.94,1.05,0.65]].forEach(([f,o,d]) => playNote(f, now + o, d, 'triangle', 0.8, vol));
+    else if (safeTone === 'marimba') [[523.25,0,0.25],[659.25,0.22,0.25],[783.99,0.44,0.25],[1046.5,0.66,0.55]].forEach(([f,o,d]) => playNote(f, now + o, d, 'sine', 0.8, vol));
+    else if (safeTone === 'bell') [0, 0.35, 0.7].forEach(o => { playNote(880, now + o, 0.28, 'sine', 0.75, vol); playNote(1760, now + o, 0.28, 'triangle', 0.5, vol); });
   };
 
   if (audioCtx.state === 'suspended') {
@@ -1118,7 +1177,7 @@ function startCallQuality(co) {
   if (!finishSoundMeter && settings.callSoundAnalysis !== false && NanaCore.audioCtx && !NanaCore.isLowPowerMode?.()) {
     // Looks up the live call each time, so it carries on across a reconnect
     finishSoundMeter = startCallSoundMeter(NanaCore.audioCtx, () => ({
-      sent: callObject?.participants()?.local?.tracks?.audio?.persistentTrack || null,
+      sent: callObject?.participants()?.local?.tracks?.audio?.persistentTrack || callObject?.participants()?.local?.tracks?.audio?.track || null,
       heard: $('remote-audio')?.srcObject?.getAudioTracks?.()[0] || null,
       filtered: isVoiceFilterPlaying() ? remoteVoiceFilterNodes.gain : null
     }), () => lastAppliedCallNoiseCancel ? 'ncOn' : 'ncOff');
@@ -1326,10 +1385,19 @@ async function joinDailyRoom() {
   let hadRemote = false, emptyTimer = null;
   let boundVideoTrack = null;
   const targetVol = () => role === 'nana' ? Math.min(1.0, Math.max(0.2, (Number(settings.callVolume) || 85) / 100)) : 1.0;
-  const showProblem = (t) => { banner.style.display = 'block'; banner.innerText = t; };
+  const showProblem = (t) => {
+    banner.style.display = 'block';
+    banner.innerText = t;
+    setCallStatusPill(t);
+  };
   let audioBlocked = false;
   let joinedOk = false;
-  const hideBannerIfOk = () => { if (!audioBlocked) banner.style.display = 'none'; };
+  const hideBannerIfOk = () => {
+    if (!audioBlocked) {
+      banner.style.display = 'none';
+      setCallStatusPill('🟢 Connected — Speak Normally');
+    }
+  };
   const playEl = (el) => el.play().then(() => { if (el.id === 'remote-audio') audioBlocked = false; }).catch(() => {
     if (el.id === 'remote-audio') { audioBlocked = true; showProblem('🔇 Touch the screen to hear'); }
   });
@@ -1401,12 +1469,14 @@ async function joinDailyRoom() {
           rv.volume = 0;
           rv.srcObject = new MediaStream([vTrack]);
           rv.play().catch(() => {});
+          clearTimeout(jitterHoldTimer);
           hideBannerIfOk();
         }
       };
     }
 
     if (vTrack && rv && vTrack.readyState === 'live') {
+      clearTimeout(jitterHoldTimer);
       hideBannerIfOk();
       if (rv.srcObject?.getVideoTracks()[0] !== vTrack) {
         rv.muted = true;
@@ -1436,6 +1506,8 @@ async function joinDailyRoom() {
       }
       syncRemoteVoiceFilter(aTrack, ra);
       scheduleInCallSoundTip(co);
+    } else if (ra) {
+      syncRemoteVoiceFilter(null, ra);
     }
   };
 
@@ -1468,6 +1540,7 @@ async function joinDailyRoom() {
   });
   co.on('audio-processor-error', e => {
     logCall('audio-proc-err', e?.errorMsg || e?.type || '');
+    lastAppliedCallNoiseCancel = false;
     if (role === 'nana') {
       NanaCore.logDiagEvent?.('call', 'noise_cancel_err', String(e?.errorMsg || 'overload').slice(0, 80));
     }
@@ -1556,12 +1629,19 @@ async function destroyDailyRoom() {
 }
 
 function stopRingingUI() {
+  ringPlayGen++;
   clearInterval(ringInterval);
   ringInterval = null;
   clearTimeout(ringPreviewStopTimer);
   ringPreviewStopTimer = null;
   window.speechSynthesis?.cancel();
+  if (ringSynthGain) {
+    try { ringSynthGain.disconnect(); } catch (_) {}
+    ringSynthGain = null;
+  }
   if (activeMp3Ringtone) {
+    activeMp3Ringtone.onended = null;
+    activeMp3Ringtone.onerror = null;
     activeMp3Ringtone.pause();
     activeMp3Ringtone.currentTime = 0;
     activeMp3Ringtone = null;
@@ -1576,7 +1656,7 @@ const ATTEMPT_OUTCOME_TEXT = { no_answer: 'no answer', declined: 'declined', can
 function recordUnansweredNanaCall(call, outcome) {
   const rangSec = Math.max(0, Math.round((Date.now() - call.startedAt) / 1000));
   NanaCore.logDiagEvent?.('call', `out_${outcome}`, `${call.targetName}: ${ATTEMPT_OUTCOME_TEXT[outcome]} after ${rangSec}s`, { dur: rangSec });
-  if (!call.targetId) return;
+  if (!call.targetId || outcome === 'cancelled' || NanaCore.isTelemetryPaused?.()) return;
   runTransaction(ref(db, `${basePath}/nanaCallAttempts/${call.targetId}`), cur => {
     const next = { ...(cur || {}), [call.startedAt]: { at: call.startedAt, outcome, rangSec } };
     Object.keys(next).sort().slice(0, -30).forEach(k => delete next[k]);
@@ -1594,15 +1674,24 @@ function formatCallMoment(ms) {
   return `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${time}`;
 }
 
+const ATTEMPTS_DISMISSED_KEY = `nana_attempts_dismissed_${PORTAL_NODE_ID}_${activeFamilyMember.id}`;
+window.dismissNanaCallAttempts = () => {
+  try { localStorage.setItem(ATTEMPTS_DISMISSED_KEY, String(Date.now())); } catch (_) {}
+  renderNanaCallAttempts();
+};
+
 let myNanaCallAttempts = {};
 function renderNanaCallAttempts() {
   const card = $('nana-attempts-card');
   if (role !== 'family' || !card) return;
+  let dismissedAt = 0;
+  try { dismissedAt = Number(localStorage.getItem(ATTEMPTS_DISMISSED_KEY) || 0); } catch (_) {}
   const lastSpokeMs = Object.values(state.callHistorySnap || {})
     .filter(c => c?.partnerId === activeFamilyMember.id && c.connected)
     .reduce((max, c) => Math.max(max, Number(c.endedAt) || 0), 0);
+  const cutoffMs = Math.max(lastSpokeMs, dismissedAt);
   const tries = Object.values(myNanaCallAttempts)
-    .filter(a => Number(a?.at) > lastSpokeMs)
+    .filter(a => Number(a?.at) > cutoffMs && a?.outcome !== 'cancelled')
     .sort((a, b) => b.at - a.at);
   card.style.display = tries.length ? 'block' : 'none';
   if (!tries.length) return;
@@ -1615,7 +1704,10 @@ function renderNanaCallAttempts() {
         <span class="nana-attempts-sub">Latest: ${formatCallMoment(tries[0].at)}</span>
       </summary>
       <ul>${tries.map(row).join('')}</ul>
-      <div class="nana-attempts-sub">${lastSpokeMs ? `Since you last spoke: ${formatCallMoment(lastSpokeMs)}` : 'Since you last spoke'}</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;flex-wrap:wrap;">
+        <div class="nana-attempts-sub">${lastSpokeMs ? `Since you last spoke: ${formatCallMoment(lastSpokeMs)}` : 'Since you last spoke'}</div>
+        <button type="button" class="fam-q-mini-btn" style="background:#334155;border-color:#94a3b8;padding:4px 10px;" onclick="dismissNanaCallAttempts()">✔ Dismiss</button>
+      </div>
     </details>`;
 }
 hooks.renderNanaCallAttempts = renderNanaCallAttempts;
@@ -1638,8 +1730,24 @@ function flushNanaCallEndedDiag() {
   }
 }
 
+function closeAllNanaChatAndPopupOverlays() {
+  window.cancelNanaVoiceRecording?.(true);
+  window.closeReplyChooser?.();
+  window.stopChatVoiceAudio?.();
+  window.dismissCallConfirm?.();
+  window.hideImportantMessageForCall?.();
+  window.closeChatPhotoBrowser?.();
+  window.closeSeniorKeyboard?.(false);
+  if ($('bulletin-modal')) $('bulletin-modal').style.display = 'none';
+  if ($('nana-question-modal')) $('nana-question-modal').style.display = 'none';
+  if ($('care-home-staff-modal')) window.closeCareHomeStaffModal?.(false);
+}
+
+let isStartingOutgoingCall = false;
 async function startCallFromNana(member) {
+  if (isStartingOutgoingCall || state.currentState === 'ringing_nana' || state.currentState === 'connected') return;
   if (!settings.callingEnabled || isHiddenFromNana(member.id)) return;
+  isStartingOutgoingCall = true;
   hideNoAnswerScreen();
   nanaCallConnectedAtMs = 0;
   const nowMs = Date.now();
@@ -1652,10 +1760,7 @@ async function startCallFromNana(member) {
   }
   unlockCallAudioImmediate();
   didManuallyInitiateOrAnswerOnThisTab = true;
-  await window.stopRadioAndSync(true);
-  silenceAllBackgroundMediaOnTablet();
-  $('bulletin-modal').style.display = 'none';
-  window.closeSeniorKeyboard?.(false);
+  closeAllNanaChatAndPopupOverlays();
   state.currentState = 'calling_family';
   window.wakeScreenAndResetDimTimer?.();
 
@@ -1669,20 +1774,40 @@ async function startCallFromNana(member) {
   speakMsg(`Ringing ${member.spokenName} now. Please wait, it can take a minute.`);
 
   try {
+    await window.stopRadioAndSync(true);
+    silenceAllBackgroundMediaOnTablet();
     await clearMissedCallsForMember(member.id);
-    await set(refs.callState, {
-      status: 'calling_family',
-      callerId: 'nana',
-      targetId: member.id,
-      nanaTabId: CLIENT_TAB_ID,
-      timestamp: Date.now()
+    const tx = await runTransaction(refs.callState, cur => {
+      if (cur && (cur.status === 'ringing_nana' || cur.status === 'connected')) return;
+      return {
+        status: 'calling_family',
+        callerId: 'nana',
+        targetId: member.id,
+        nanaTabId: CLIENT_TAB_ID,
+        timestamp: Date.now()
+      };
     });
+    if (!tx?.committed) {
+      clearTimeout(cancelAppearsTimer);
+      didManuallyInitiateOrAnswerOnThisTab = false;
+      window.speechSynthesis?.cancel();
+      if (state.currentState === 'calling_family') {
+        state.currentState = 'idle';
+        showScreen('grid-screen');
+      }
+      return;
+    }
     touchMemberLastCallAt(member.id);
     pendingOutboundCall = { targetId: member.id, targetName: member.name, startedAt: Date.now() };
   } catch (_) {
+    clearTimeout(cancelAppearsTimer);
+    didManuallyInitiateOrAnswerOnThisTab = false;
+    window.speechSynthesis?.cancel();
     state.currentState = 'idle';
     showScreen('grid-screen');
     return;
+  } finally {
+    isStartingOutgoingCall = false;
   }
   startTelegramRingBurst(member);
   startRingback();
@@ -1695,14 +1820,23 @@ async function startCallFromNana(member) {
         recordUnansweredNanaCall(unanswered, 'no_answer');
         hooks.reportNanaRestlessnessEvent?.('call', unanswered.targetName);
       }
-      speakMsg(`Sorry, ${member.spokenName} could not answer right now.`);
       await executeEndCallCleanup();
-      if (!['ringing_nana', 'connected'].includes(state.currentState)) showNoAnswerScreen(member);
+      setTimeout(() => {
+        if (!['ringing_nana', 'connected'].includes(state.currentState)) {
+          speakMsg(`Sorry, ${member.spokenName} could not answer right now.`);
+          showNoAnswerScreen(member);
+        }
+      }, 180);
     }
   }, (Number(settings.ringDurationSec) || 60) * 1000);
 }
 
+let isConfirmingFamilyPickup = false;
 window.confirmFamilyPickupFromTelegram = async () => {
+  if (isConfirmingFamilyPickup) return;
+  isConfirmingFamilyPickup = true;
+  const pickupBtn = document.querySelector('#family-pickup-screen .giant-btn');
+  if (pickupBtn) pickupBtn.disabled = true;
   unlockCallAudioImmediate();
   let res = null;
   try {
@@ -1718,15 +1852,21 @@ window.confirmFamilyPickupFromTelegram = async () => {
         timestamp: Date.now()
       };
     });
-  } catch (_) {}
+  } catch (_) {
+  } finally {
+    isConfirmingFamilyPickup = false;
+    if (pickupBtn) pickupBtn.disabled = false;
+  }
   if (!res?.committed || res.snapshot?.val()?.status !== 'connected') {
     showScreen('family-screen');
     alert("Nana's call has already finished. You can ring her from here whenever you like.");
     return;
   }
+  state.callSnap = res.snapshot.val();
   touchMemberLastCallAt(activeFamilyMember.id);
   didManuallyInitiateOrAnswerOnThisTab = true;
   showScreen('call-screen');
+  setCallStatusPill('📹 Connecting...');
   joinDailyRoom();
   clearMissedCallsForMember(activeFamilyMember.id);
 };
@@ -1788,34 +1928,54 @@ window.startCallFromFamily = async () => {
   }
 };
 
+let isAnsweringCall = false;
 window.answerCallAsNana = async (isAuto = false) => {
+  if (isAnsweringCall || state.currentState !== 'ringing_nana') return;
   if (!isAuto && (Date.now() - ringingScreenShownAtMs < 500)) return;
+  isAnsweringCall = true;
   activeIncomingRingSig = null;
-  nanaCallConnectedAtMs = Date.now();
-  NanaCore.markDiagMeaningfulAction?.();
-  NanaCore.logDiagEvent?.('call', 'answered', isAuto ? 'Auto-answered' : 'Manual answer');
   unlockCallAudioImmediate();
   didManuallyInitiateOrAnswerOnThisTab = true;
   clearTimeout(autoAnswerTimeout);
   silenceAllBackgroundMediaOnTablet();
-  showScreen('call-screen');
-  joinDailyRoom();
   const cId = state.callSnap?.callerId;
-  if (cId && cId !== 'nana') {
-    touchMemberLastCallAt(cId);
-    await clearMissedCallsForMember(cId);
+  let tx = null;
+  try {
+    tx = await runTransaction(refs.callState, cur => {
+      if (!cur || cur.status !== 'ringing_nana') return;
+      return {
+        status: 'connected',
+        callerId: cur.callerId || cId || 'family',
+        targetId: 'nana',
+        familyTabId: cur.familyTabId || null,
+        nanaTabId: CLIENT_TAB_ID,
+        timestamp: Date.now()
+      };
+    });
+  } catch (_) {
+  } finally {
+    isAnsweringCall = false;
   }
-  await set(refs.callState, {
-    status: 'connected',
-    callerId: cId || 'family',
-    targetId: 'nana',
-    familyTabId: state.callSnap?.familyTabId || null,
-    nanaTabId: CLIENT_TAB_ID,
-    timestamp: Date.now()
-  });
+  if (!tx?.committed || tx.snapshot?.val()?.status !== 'connected') {
+    didManuallyInitiateOrAnswerOnThisTab = false;
+    return;
+  }
+  state.callSnap = tx.snapshot.val();
+  nanaCallConnectedAtMs = Date.now();
+  NanaCore.markDiagMeaningfulAction?.();
+  NanaCore.logDiagEvent?.('call', 'answered', isAuto ? 'Auto-answered' : 'Manual answer');
+  showScreen('call-screen');
+  setCallStatusPill('📹 Connecting...');
+  joinDailyRoom();
+  const resolvedCallerId = state.callSnap?.callerId || cId;
+  if (resolvedCallerId && resolvedCallerId !== 'nana') {
+    touchMemberLastCallAt(resolvedCallerId);
+    await clearMissedCallsForMember(resolvedCallerId);
+  }
 };
 
 let nanaCancelledOwnCallAtMs = 0;
+let familyEndedOwnCallAtMs = 0;
 let lastNightBlockedRingSig = null;
 
 async function executeEndCallCleanup() {
@@ -1829,6 +1989,9 @@ async function executeEndCallCleanup() {
   if ($('family-ring-btn')) $('family-ring-btn').disabled = !settings.callingEnabled;
   if (role === 'nana' && state.currentState === 'calling_family') {
     nanaCancelledOwnCallAtMs = Date.now();
+  }
+  if (role === 'family') {
+    familyEndedOwnCallAtMs = Date.now();
   }
   set(refs.callState, { status: 'idle', timestamp: Date.now() }).catch(() => {});
   await destroyDailyRoom();
@@ -2070,11 +2233,7 @@ onValue(refs.callState, snap => {
     if ($('end-call-confirm-modal')) $('end-call-confirm-modal').style.display = 'none';
     flushNanaCallEndedDiag();
   } else if (isActiveNanaTab || isActiveFamilyTab) {
-    $('bulletin-modal').style.display = 'none';
-    window.closeChatPhotoBrowser?.();
-    if ($('nana-question-modal')) $('nana-question-modal').style.display = 'none';
-    if ($('care-home-staff-modal')) window.closeCareHomeStaffModal?.(false);
-    window.closeSeniorKeyboard?.(false);
+    closeAllNanaChatAndPopupOverlays();
     if (role === 'nana') {
       if (state.isRadioPlaying) window.stopRadioAndSync(true);
       if ($('video-screen')?.classList.contains('active')) {
@@ -2095,6 +2254,7 @@ onValue(refs.callState, snap => {
     if (data.status && data.status !== 'idle') hideNoAnswerScreen();
     if (data.status === 'connected') {
       pendingOutboundCall = null;
+      if (!nanaCallConnectedAtMs) nanaCallConnectedAtMs = Date.now();
       hooks.resetNanaRestlessnessCalls?.();
       if (!activeCallConnectedAtMs) {
         activeCallConnectedAtMs = Date.now();
@@ -2259,6 +2419,7 @@ onValue(refs.callState, snap => {
       joinDailyRoom();
     } else if (data.status === 'ringing_nana' && isMyCall && isActiveFamilyTab) {
       showScreen('call-screen');
+      setCallStatusPill(data.nanaRingingConfirmedAt ? '🔊 Ringing Nana...' : '🔔 Calling Nana...');
       joinDailyRoom();
       const b = $('call-connecting-banner');
       if (b) {
@@ -2268,8 +2429,14 @@ onValue(refs.callState, snap => {
           : '🔔 Calling Nana\'s tablet...';
       }
     } else {
+      const missedRing = (prevStatus === 'ringing_nana' && data.status === 'idle' && isActiveFamilyTab && (Date.now() - familyEndedOwnCallAtMs > 2500));
       if (callObject || isJoiningOrInRoom) destroyDailyRoom();
       showScreen('family-screen');
+      if (missedRing) {
+        setTimeout(() => {
+          alert("Nana didn't answer this time. You can try again later or leave a message in Family Chat.");
+        }, 120);
+      }
     }
   }
 });
@@ -2302,7 +2469,7 @@ if (role === 'family') {
   window.wakeScreenAndResetDimTimer?.();
 
   // Bind instant feather-touch (pointerdown) onto Nana's primary nav pills and confirmation buttons
-  document.querySelectorAll('.nav-pill-btn[onclick], #confirm-modal .confirm-btn, #no-answer-modal .confirm-btn, #nana-question-modal .q-giant-choice, #radio-screen button[onclick], #message-ticker-bar').forEach(btn => {
+  document.querySelectorAll('.nav-pill-btn[onclick], #confirm-modal .confirm-btn, #no-answer-modal .confirm-btn, #nana-question-modal .q-giant-choice, #radio-screen button[onclick], #message-ticker-bar, #ringing-screen[onclick], #outbound-cancel-btn[onclick], #night-dimmer[onclick]').forEach(btn => {
     const orig = btn.onclick;
     if (typeof orig !== 'function') return;
     btn.onclick = null;
