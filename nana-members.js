@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, set, update, remove
-} from "./nana-core.js?v=2.9.53";
+} from "./nana-core.js?v=2.9.54";
 
 const {
   CONFIG, SERVICE_TOKEN, role, activeFamilyMember, isAdminFamilyMember,
@@ -529,9 +529,9 @@ export function renderManageFamilyMembersList() {
     const statusBadge = isTg
       ? (isHidden
           ? `<span class="fm-badge tg-wait">🙈 Hidden / Off-hours (${esc(formatLastCallShort(lastTs))})</span>`
-          : (rank && rank <= 7
+          : (rank && rank <= 8
               ? `<span class="fm-badge tg-on">🔔 Telegram • Grid #${rank}</span>`
-              : `<span class="fm-badge tg-wait">🔔 Telegram • Outside top 7 (${esc(formatLastCallShort(lastTs))})</span>`))
+              : `<span class="fm-badge tg-wait">🔔 Telegram • Outside top 8 (${esc(formatLastCallShort(lastTs))})</span>`))
       : `<span class="fm-badge tg-off">📞 Can call Nana (No Telegram)</span>`;
 
     const row = document.createElement('div');

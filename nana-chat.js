@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.53";
+} from "./nana-core.js?v=2.9.54";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -13,6 +13,7 @@ let chatIntersectionObserver = null;
 let keyboardHideTimer = null;
 let lastKeyTapMs = 0;
 let lastLetterTapMs = 0;
+let recentLetterTimes = [];
 let lastKeyChar = null;
 let lastChatSendMs = 0;
 let lastRenderedKbLayout = null;
@@ -209,7 +210,20 @@ const VALID_WORD_SET = new Set([
 
 // Pre-compute all valid prefixes that legitimately contain a double letter (e.g. "goo" in "good", "see", "wee", "all", "hap" -> "happ")
 const VALID_DOUBLE_LETTER_PREFIXES = new Set();
-VALID_WORD_SET.forEach(word => {
+const EXTRA_DOUBLE_LETTER_WORDS = [
+  'hello', 'coffee', 'dinner', 'little', 'still', 'small', 'book', 'kiss', 'green', 'sweet', 'butter', 'letter',
+  'emma', 'hannah', 'sally', 'harry', 'nana', 'sorry', 'happy', 'good', 'food', 'soon', 'sleep', 'keep', 'week',
+  'feel', 'call', 'tell', 'well', 'will', 'all', 'off', 'too', 'see', 'been', 'need', 'look', 'took', 'room',
+  'door', 'miss', 'pass', 'less', 'full', 'pull', 'fall', 'tall', 'wall', 'ball', 'hall', 'bell', 'sell', 'fell',
+  'pill', 'hill', 'fill', 'bill', 'gill', 'jill', 'mill', 'till', 'doll', 'roll', 'cool', 'pool', 'tool', 'moon',
+  'noon', 'wood', 'foot', 'boot', 'cook', 'glass', 'grass', 'class', 'dress', 'press', 'cross', 'stuff', 'staff',
+  'offer', 'office', 'summer', 'supper', 'pepper', 'apple', 'bottle', 'kettle', 'middle', 'cuddle', 'puzzle',
+  'sunny', 'funny', 'bunny', 'penny', 'jenny', 'danny', 'nanny', 'granny', 'mummy', 'daddy', 'teddy', 'bobby',
+  'tommy', 'jimmy', 'sammy', 'billy', 'milly', 'tilly', 'lilly', 'molly', 'holly', 'polly', 'dolly', 'kelly',
+  'nelly', 'peggy', 'maggie', 'lizzie', 'betty', 'kitty', 'matt', 'scott', 'ross', 'tess', 'jess', 'ann', 'anne',
+  'lynn', 'finn', 'glenn'
+];
+[...VALID_WORD_SET, ...EXTRA_DOUBLE_LETTER_WORDS].forEach(word => {
   if (/([a-z])\1/.test(word)) {
     for (let i = 2; i <= word.length; i++) {
       VALID_DOUBLE_LETTER_PREFIXES.add(word.slice(0, i));
@@ -222,6 +236,7 @@ const NEVER_DOUBLE_LETTERS = new Set(['a', 'h', 'i', 'j', 'k', 'q', 'u', 'v', 'w
 
 // Determine if pressing `c` twice in a row at the end of `lastWord` is a legitimate English double letter or a tremor bounce
 function shouldAllowDoubleLetter(lastWord, c, timeSinceLastTapMs) {
+  if (Number(settings.keyGuardMs ?? 160) === 0) return true;
   if (c === 'x') return true; // Always allow "xxxx" kisses
   if (NEVER_DOUBLE_LETTERS.has(c)) return false; // Never allow vv, uu, yy, ww, hh, ii, aa, kk
   if (lastWord.length <= 1) return false; // NO English word starts with a double letter (blocks LL, mm, gg, ss, bb at word start)
@@ -232,7 +247,9 @@ function shouldAllowDoubleLetter(lastWord, c, timeSinceLastTapMs) {
   }
   // Block if the word already has a double letter immediately preceding (stops "lloovvee")
   if (lastWord.length >= 3 && lastWord.slice(-2, -1) === lastWord.slice(-3, -2)) return false;
-  // Only allow if `lastWord + c` is an actual prefix of a valid double-letter word in Nana's vocabulary!
+  // Deliberate slow 2nd letter tap is allowed even if the word isn't in our small dictionary
+  if (timeSinceLastTapMs >= Math.max(420, doubleGuardMs * 2.2)) return true;
+  // Otherwise only allow if `lastWord + c` is an actual prefix of a valid double-letter word
   const candidatePrefix = (lastWord + c).toLowerCase();
   return VALID_DOUBLE_LETTER_PREFIXES.has(candidatePrefix);
 }
@@ -729,14 +746,14 @@ $('bulletin-modal')?.addEventListener('pointerdown', () => {
 }, { passive: true });
 
 export function updateBulletinTickerVisibility() {
-  const bar = $('message-ticker-bar'), badge = $('chat-unread-badge');
-  const unreadCount = Object.values(state.bulletinSnap).filter(p => isMessageUnreadByNana(p)).length;
+  const bar = $('message-ticker-bar');
+  const unreadCount = Object.values(state.bulletinSnap).filter(p => canCurrentUserSeeBulletinItem(p) && isMessageUnreadByNana(p)).length;
   const hasUnread = unreadCount > 0;
   if (bar) bar.style.display = (settings.showBulletinBar !== false && hasUnread) ? 'flex' : 'none';
-  if (badge) {
+  document.querySelectorAll('.chat-unread-badge').forEach(badge => {
     badge.innerText = unreadCount > 9 ? '9+' : `${unreadCount} NEW`;
     badge.style.display = hasUnread ? 'inline-block' : 'none';
-  }
+  });
   updateStickyUnreadBar();
 }
 hooks.updateBulletinTicker = updateBulletinTickerVisibility;
@@ -1015,21 +1032,20 @@ function updateStickyUnreadBar(feedEl = $('bulletin-posts-container')) {
     bar.style.display = 'none';
     return;
   }
-  const unreadCount = Object.values(state.bulletinSnap || {}).filter(p => isMessageUnreadByNana(p)).length;
-  const target = $('first-unread-divider') || feedEl.querySelector('.tg-bubble.unread-msg');
-  if (!unreadCount || !target) {
+  const unreadCount = Object.values(state.bulletinSnap || {}).filter(p => canCurrentUserSeeBulletinItem(p) && isMessageUnreadByNana(p)).length;
+  const unreadEls = Array.from(feedEl.querySelectorAll('.tg-bubble.unread-msg'));
+  if (!unreadCount || !unreadEls.length) {
     bar.style.display = 'none';
     return;
   }
   const feedRect = feedEl.getBoundingClientRect();
-  const targetRect = target.getBoundingClientRect();
   if (!feedRect || feedRect.height <= 0) {
     bar.style.display = 'none';
     return;
   }
-  // Show sticky bar whenever the unread divider is below the visible bottom of the chat viewport
-  const isUnreadBelow = targetRect.top > (feedRect.bottom - 12);
-  if (isUnreadBelow) {
+  // Show sticky bar whenever ANY unread message (even after an older unheard voice note) is below the visible viewport
+  const firstBelow = unreadEls.find(el => el.getBoundingClientRect().top > (feedRect.bottom - 12));
+  if (firstBelow) {
     bar.textContent = `⬇️ ${unreadCount} NEW UNREAD ${unreadCount === 1 ? 'MESSAGE' : 'MESSAGES'} BELOW — Tap to jump down ⬇️`;
     bar.style.display = 'block';
   } else {
@@ -1040,7 +1056,9 @@ function updateStickyUnreadBar(feedEl = $('bulletin-posts-container')) {
 window.jumpToUnreadMessages = () => {
   const feed = $('bulletin-posts-container');
   if (!feed) return;
-  const target = $('first-unread-divider') || feed.querySelector('.tg-bubble.unread-msg');
+  const feedRect = feed.getBoundingClientRect();
+  const unreadEls = Array.from(feed.querySelectorAll('.tg-bubble.unread-msg'));
+  const target = unreadEls.find(el => el.getBoundingClientRect().top > (feedRect.bottom - 12)) || $('first-unread-divider') || unreadEls[0];
   if (target) {
     target.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } else {
@@ -1175,9 +1193,10 @@ window.typeSeniorKey = (char, ev) => {
   if (char !== 'BACKSPACE' && !isEmoji && char.length === 1 && /[A-Za-z]/.test(char)) {
     const c = char.toLowerCase();
     const lastWord = (cur.split(/\s+/).pop() || "").toLowerCase();
+    const keyGuardEnabled = Number(settings.keyGuardMs ?? 160) > 0;
 
     // 3. Smart Double-Letter Tremor Filter (Stops "Llooveeyooubboothhs" & "mm uumm")
-    if (lastWord.length >= 1 && lastWord.slice(-1) === c) {
+    if (keyGuardEnabled && lastWord.length >= 1 && lastWord.slice(-1) === c) {
       if (!shouldAllowDoubleLetter(lastWord, c, timeSinceLastTap)) {
         return;
       }
@@ -1188,20 +1207,25 @@ window.typeSeniorKey = (char, ev) => {
       return;
     }
 
-    // 5. Alternating 2-Key Tremor Bounce Guard (Stops "eesseesseesess" / "eseseses")
-    if (lastWord.length >= 3) {
+    // 5. Alternating 2-Key Tremor Bounce Guard (Stops rapid "eesseesseesess" / "eseseses" while allowing Nana/Mama/Papa/banana and deliberate typing)
+    if (keyGuardEnabled && lastWord.length >= 3) {
       const a = lastWord.slice(-3, -2), b = lastWord.slice(-2, -1), d = lastWord.slice(-1);
-      if (a === d && a !== b && c === b) {
-        return; // Blocks 4th character of an A-B-A-B rock!
+      const nextWord = lastWord + c;
+      const isAllowedName = /(nana|mama|papa|banana)$/.test(nextWord);
+      const prevThreeMs = recentLetterTimes.length >= 3 ? (now - recentLetterTimes[recentLetterTimes.length - 3]) : 9999;
+      if (!isAllowedName && a === d && a !== b && c === b && prevThreeMs < 1400) {
+        return; // Blocks 4th character of a rapid A-B-A-B tremor rock!
       }
     }
 
     // 6. Consonant-mash guard: if the current word already has 4 consonants in a row (not 'x'), ignore further consonant mashing
-    if (c !== 'x' && !/[aeiouy]/.test(c) && /[bcdfghjklmnpqrstvwz]{4}$/.test(lastWord)) {
+    if (keyGuardEnabled && c !== 'x' && !/[aeiouy]/.test(c) && /[bcdfghjklmnpqrstvwz]{4}$/.test(lastWord)) {
       return;
     }
 
     lastLetterTapMs = now;
+    recentLetterTimes.push(now);
+    if (recentLetterTimes.length > 4) recentLetterTimes.shift();
   }
 
   state.lastTapHandledMs = Date.now();
@@ -1244,6 +1268,7 @@ window.kbHideTapped = (ev) => {
   }
   lastKbHideHandledAt = now;
   state.lastTapHandledMs = now;
+  NanaCore.swallowGhostClick?.();
   window.closeSeniorKeyboard(true);
 };
 
@@ -1258,6 +1283,7 @@ window.submitTypedNanaMessage = async () => {
       return;
     }
     nativeInp.value = "";
+    document.querySelectorAll('#bulletin-modal .tg-send-btn').forEach(btn => { btn.disabled = true; });
     savedChatScrollTop = null;
     await window.sendNanaChatMessage(text);
     return;
@@ -1491,7 +1517,7 @@ export function renderBulletinFeed(forceInitialScroll = false) {
         const fallbackVoice = document.createElement('div');
         fallbackVoice.className = 'tg-msg-text';
         const durLabel = fmtVoiceDur(item.voiceDurationSec);
-        fallbackVoice.textContent = `🎙️ Voice message${durLabel ? ` (${durLabel})` : ''}`;
+        fallbackVoice.textContent = `🎙️ Voice message${durLabel ? ` (${durLabel})` : ''}${role === 'family' ? ' — listen in Telegram' : ''}`;
         b.appendChild(fallbackVoice);
       }
 
@@ -1603,7 +1629,7 @@ hooks.onSettingsChanged.push((s) => {
 
 let lastBulletinContentSig = null;
 const bulletinContentSig = (snapObj) => Object.entries(snapObj || {})
-  .map(([k, v]) => `${k}|${v?.author || ''}|${v?.fromNana ? 1 : 0}|${v?.type || ''}|${v?.text || ''}|${v?.hideFromScreensaver ? 1 : 0}|${v?.timestamp || ''}|${v?.fileId || v?.photoFileId || v?.telegramFileId || v?.imageUrl || v?.photoUrl || v?.image || v?.photo || v?.mediaUrl || ''}|${v?.voiceFileId || v?.audioUrl || v?.voiceUrl || v?.audioData || ''}|${v?.listenedByNanaAt || ''}|${v?.videoFileId || ''}|${v?.watchedByNanaAt || ''}`)
+  .map(([k, v]) => `${k}|${v?.author || ''}|${v?.fromNana ? 1 : 0}|${v?.type || ''}|${v?.text || ''}|${v?.hideFromScreensaver ? 1 : 0}|${v?.timestamp || ''}|${v?.fileId || v?.photoFileId || v?.telegramFileId || v?.imageUrl || v?.photoUrl || v?.image || v?.photo || v?.mediaUrl || ''}|${v?.voiceFileId || v?.audioUrl || v?.voiceUrl || v?.audioData || ''}|${v?.videoFileId || ''}`)
   .join('\n');
 
 function syncUnreadMarkersInPlace() {
@@ -1848,6 +1874,21 @@ window.restartChatVoiceMessage = async (msgKey) => {
   }
   lastVoiceTapAt = 0; // Allow immediate play via toggleChatVoiceMessage
   return window.toggleChatVoiceMessage(msgKey);
+};
+
+window.stopChatVoiceAudio = () => {
+  voicePlayReqId++;
+  const prevKey = activeVoiceMsgKey;
+  if (activeVoiceAudio) {
+    try {
+      activeVoiceAudio.pause();
+      activeVoiceAudio.removeAttribute('src');
+      activeVoiceAudio.load();
+    } catch (_) {}
+    activeVoiceAudio = null;
+  }
+  activeVoiceMsgKey = null;
+  if (prevKey) refreshVoiceCardUI(prevKey, '');
 };
 
 // --- Single-Touch Voice Recording ("SPEAK NOW") ---
@@ -2444,12 +2485,13 @@ function ensureVoiceRecordOverlay() {
     recLastSpeechAtMs = Date.now();
   }, { instant: true });
   NanaCore.bindFeatherTap($('nana-rec-cancel-btn'), () => {
+    if (recStopping) return;
     const gap = Date.now() - recStartedAtMs;
     if (gap < VOICE_REC_GUARD_MS) {
       NanaCore.logUxFriction?.('guard_reject', 'voice_rec_cancel_guard', { gapMs: gap, minGapMs: VOICE_REC_GUARD_MS });
       return;
     }
-    if (heardEnoughSpeechToSend() && activeRecorder?.state === 'recording' && !recStopping) {
+    if (heardEnoughSpeechToSend() && activeRecorder?.state === 'recording') {
       NanaCore.swallowGhostClick();
       showDiscardQuestion(true);
       return;
@@ -2617,7 +2659,8 @@ window.startNanaVoiceRecording = async () => {
 
   playVoiceChime();
   await new Promise(r => setTimeout(r, 450));
-  if (mySession !== recSessionId || recCancelled || !activeRecStream || activeRecorder !== recorder) {
+  if (mySession !== recSessionId || recCancelled || !activeRecStream || activeRecorder !== recorder ||
+      (state.currentState && state.currentState !== 'idle') || $('bulletin-modal')?.style.display !== 'flex') {
     if (activeRecorder === recorder) activeRecorder = null;
     ov.style.display = 'none';
     stopRecStreams();
@@ -2637,6 +2680,12 @@ window.startNanaVoiceRecording = async () => {
 
   recorder.ondataavailable = (e) => {
     if (e.data && e.data.size > 0) activeRecChunks.push(e.data);
+  };
+  recorder.onerror = (ev) => {
+    console.warn('MediaRecorder error:', ev?.error || ev);
+    NanaCore.logDiagEvent?.('err', 'voice_recorder', String(ev?.error?.message || ev?.error?.name || 'encoder error').slice(0, 80));
+    cancelNanaVoiceRecording(true);
+    showVoiceFeedbackToast('⚠️ Recording stopped', 'Please tap the message box to try again', 'warn', 3800);
   };
 
   recorder.onstop = async () => {
@@ -2797,7 +2846,7 @@ window.startNanaVoiceRecording = async () => {
         $('tg-send-status').innerText = '🎙️ Didn’t catch that — tap to try again';
         setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 5000);
       }
-      showVoiceFeedbackToast('⚠️ Could not send right now', 'Please tap Speak to try again', 'warn', 3800);
+      showVoiceFeedbackToast('⚠️ Could not send right now', 'Please tap the message box to try again', 'warn', 3800);
     }
   };
 
@@ -2833,7 +2882,8 @@ window.startNanaVoiceRecording = async () => {
           new Promise(r => setTimeout(r, 300))
         ]);
       }
-      if (mySession !== recSessionId || recCancelled || !activeRecStream || activeRecorder !== recorder) {
+      if (mySession !== recSessionId || recCancelled || !activeRecStream || activeRecorder !== recorder ||
+          (state.currentState && state.currentState !== 'idle') || $('bulletin-modal')?.style.display !== 'flex') {
         if (activeRecorder === recorder) activeRecorder = null;
         ov.style.display = 'none';
         stopRecStreams();
@@ -2865,7 +2915,8 @@ window.startNanaVoiceRecording = async () => {
     }
   }
 
-  if (mySession !== recSessionId || recCancelled || !activeRecStream || activeRecorder !== recorder) {
+  if (mySession !== recSessionId || recCancelled || !activeRecStream || activeRecorder !== recorder ||
+      (state.currentState && state.currentState !== 'idle') || $('bulletin-modal')?.style.display !== 'flex') {
     if (activeRecorder === recorder) activeRecorder = null;
     ov.style.display = 'none';
     stopRecStreams();
@@ -2916,10 +2967,11 @@ window.startNanaVoiceRecording = async () => {
 
       recVadInterval = setInterval(() => {
         if (!recMicAnalyser || recorder?.state !== 'recording') return;
-        if (recPrompt) return;
+        const now = Date.now();
+        if (recPrompt || (recPromptEndMs && now - recPromptEndMs < 250)) return;
         if (!firstPromptOver) {
           firstPromptOver = true;
-          recNoSpeechStartMs = Date.now();
+          recNoSpeechStartMs = now;
         }
         recMicAnalyser.getFloatTimeDomainData(vadBuf);
         let sumSq = 0;
@@ -2929,12 +2981,13 @@ window.startNanaVoiceRecording = async () => {
         const rms = Math.sqrt(sumSq / vadBuf.length);
         recRmsSum += rms;
         recRmsCount++;
-        const now = Date.now();
         const elapsedMs = now - recStartedAtMs;
 
         const calTarget = tvGuardMode === 'off' ? 5 : 8;
         if (calSamples < calTarget) {
-          noiseFloor = Math.min(floorCap, calSamples === 0 ? rms : (rms < noiseFloor ? rms : (noiseFloor * 0.85 + rms * 0.15)));
+          // Cap initial seed at 0.022 and track the lower RMS samples so speaking immediately never poisons the floor
+          const cappedRms = Math.min(0.022, rms);
+          noiseFloor = calSamples === 0 ? cappedRms : Math.min(noiseFloor, cappedRms);
           calSamples++;
         }
 
@@ -2946,7 +2999,7 @@ window.startNanaVoiceRecording = async () => {
         } else {
           speechThreshold = Math.max(0.010, Math.min(0.080, noiseFloor * 1.8 + 0.006));
         }
-        const holdThreshold = Math.max(0.007, speechThreshold * 0.65);
+        const holdThreshold = Math.max(0.009, speechThreshold * 0.65);
         const activeThreshold = hasSpoken ? holdThreshold : speechThreshold;
 
         recLastNoiseFloor = noiseFloor;
@@ -2976,8 +3029,8 @@ window.startNanaVoiceRecording = async () => {
           }
           const dutyCycle = activeWindow.length >= 60 ? (activeWindowSum / activeWindow.length) : 0;
           continuousTvNoise = noiseFloor >= 0.030 && (
-            (tvGuardMode === 'normal' && dutyCycle > 0.96) ||
-            (tvGuardMode === 'strict' && dutyCycle > 0.90)
+            (tvGuardMode === 'normal' && dutyCycle > 0.88) ||
+            (tvGuardMode === 'strict' && dutyCycle > 0.80)
           );
           recLastTvNoise = continuousTvNoise;
         }
@@ -3012,7 +3065,6 @@ window.startNanaVoiceRecording = async () => {
         const micBarEl = $('nana-rec-mic-bar');
         const micLblEl = $('nana-rec-mic-label');
         const hlEl = $('nana-rec-headline');
-        const cdLiveEl = $('nana-rec-countdown');
         const activelyHearing = (now - recLastHeardUiMs) < 1800 && hasSpoken;
         if (micBarEl) {
           const pct = Math.max(8, Math.min(100, Math.round(rms * 700)));
@@ -3021,22 +3073,21 @@ window.startNanaVoiceRecording = async () => {
         }
         if (micLblEl) {
           if (activelyHearing) {
-            micLblEl.textContent = 'Listening…';
+            micLblEl.textContent = '✅ Voice picked up';
             micLblEl.style.color = '#4ade80';
           } else if (hasSpoken) {
             micLblEl.textContent = 'Listening…';
             micLblEl.style.color = '#bbf7d0';
           } else {
-            micLblEl.textContent = 'Listening…';
+            micLblEl.textContent = 'Waiting for your voice…';
             micLblEl.style.color = '#7dd3fc';
           }
         }
-        if (cdLiveEl) cdLiveEl.textContent = '';
 
         const noSpeechElapsedMs = Math.max(0, now - (recNoSpeechStartMs || recStartedAtMs));
         const quietSincePromptMs = now - (recPromptEndMs || recNoSpeechStartMs);
         if (!hasSpoken && speechStreak === 0 && !recDiscardAskedAtMs && quietSincePromptMs >= 7000 &&
-            noSpeechCancelMs - noSpeechElapsedMs > 5000) speakRecordingPrompt();
+            (noSpeechCancelMs === 0 || (noSpeechCancelMs - noSpeechElapsedMs > 5000))) speakRecordingPrompt();
         if (!hasSpoken && noSpeechCancelMs > 0 && noSpeechElapsedMs >= noSpeechCancelMs && quietSincePromptMs >= 2500) {
           NanaCore.logUxFriction?.('voice_friction', `No voice heard after ${noSpeechCancelSec}s (auto-cancelled)`, {
             elapsedSec: Math.round(noSpeechElapsedMs / 1000),
@@ -3048,7 +3099,7 @@ window.startNanaVoiceRecording = async () => {
             $('tg-send-status').innerText = '🎙️ Didn’t hear your voice — nothing was sent';
             setTimeout(() => { if ($('tg-send-status')) $('tg-send-status').innerText = '🟢 Connected to Family Group'; }, 4000);
           }
-          showVoiceFeedbackToast('🎙️ I didn’t hear your voice', 'Nothing was sent — tap Speak to try again', 'warn', 4200);
+          showVoiceFeedbackToast('🎙️ I didn’t hear your voice', 'Nothing was sent — tap the message box to try again', 'warn', 4200);
           return;
         }
 
@@ -3056,6 +3107,8 @@ window.startNanaVoiceRecording = async () => {
           // Only a knock or a tap, not her voice: go back to waiting for her
           hasSpoken = false;
           recFirstSpeechAtMs = 0;
+          recTotalSpeechMs = 0;
+          recPeakVoiceRms = 0;
         }
 
         if (hasSpoken && voiceReadyNow && autoSilenceMs > 0) {
@@ -3068,7 +3121,7 @@ window.startNanaVoiceRecording = async () => {
               console.debug('[NanaVoice] silence countdown started', { silentForMs, autoSilenceSec });
             }
             if (hlEl) {
-              hlEl.textContent = `Sending in ${secsLeft}s…`;
+              hlEl.textContent = `⏳ Sending in ${secsLeft}s…`;
               hlEl.style.color = '#fef08a';
             }
             if (autoStatusEl) {
@@ -3077,7 +3130,7 @@ window.startNanaVoiceRecording = async () => {
             }
           } else {
             if (hlEl) {
-              hlEl.textContent = 'Listening…';
+              hlEl.textContent = activelyHearing ? '✅ Hearing you!' : '🎙️ Listening…';
               hlEl.style.color = '#4ade80';
             }
             if (autoStatusEl && autoStatusEl.dataset.phase !== 'listening') {
@@ -3090,9 +3143,14 @@ window.startNanaVoiceRecording = async () => {
             NanaCore.logDiagEvent?.('media', 'voice_silence_send', `auto-send after ${autoSilenceSec}s silence (rms=${rms.toFixed(4)} peak=${recPeakVoiceRms.toFixed(4)} thr=${recLastSpeechThreshold.toFixed(4)} floor=${recLastNoiseFloor.toFixed(4)})`, { dur: Math.round(recTotalSpeechMs / 1000) });
             requestStopActiveRecorder(recorder, 'silence_timeout', 0);
           }
-        } else if (hasSpoken && hlEl) {
-          hlEl.textContent = 'Listening…';
-          hlEl.style.color = '#4ade80';
+        } else if (hlEl) {
+          if (hasSpoken) {
+            hlEl.textContent = activelyHearing ? '✅ Hearing you!' : '🎙️ Listening…';
+            hlEl.style.color = '#4ade80';
+          } else {
+            hlEl.textContent = '🎙️ Speak now';
+            hlEl.style.color = '#fef08a';
+          }
         }
       }, 100);
     } catch (vadErr) {
@@ -3103,8 +3161,13 @@ window.startNanaVoiceRecording = async () => {
     }
   }
 
+  let lastRecWakeMs = Date.now();
   recTimerInterval = setInterval(() => {
     const now = Date.now();
+    if (now - lastRecWakeMs >= 15000) {
+      lastRecWakeMs = now;
+      window.wakeScreenAndResetDimTimer?.();
+    }
     if (recDiscardAskedAtMs) {
       // Nothing is sent or timed out while the question is up; with no answer, her message is kept
       recLastSpeechAtMs = now;
@@ -3130,14 +3193,14 @@ window.startNanaVoiceRecording = async () => {
     const progEl = $('nana-rec-progress');
 
     if (autoExtendEnabled && hardRemMs > 15000 && !continuousTvNoise) {
-      if (cdEl) cdEl.innerText = 'Listening…';
+      if (cdEl) cdEl.innerText = '';
       if (progEl) {
         const usedPct = Math.min(100, ((now - recStartedAtMs) / Math.max(1000, recHardDeadlineMs - recStartedAtMs)) * 100);
         progEl.style.width = `${Math.max(8, 100 - usedPct)}%`;
         progEl.style.background = '#22c55e';
       }
     } else {
-      if (cdEl) cdEl.innerText = remSec <= 10 ? `⏳ Finishing soon (${remSec}s)` : (hasSpoken ? '🎙️ Recording your voice...' : 'Just talk normally to the tablet');
+      if (cdEl) cdEl.innerText = remSec <= 10 ? `⏳ Finishing soon (${remSec}s)` : '';
       if (progEl) {
         progEl.style.width = `${Math.max(0, Math.min(100, (remMs / totalMs) * 100))}%`;
         progEl.style.background = remSec <= 10 ? '#f59e0b' : '#22c55e';
@@ -3901,7 +3964,7 @@ function getAllBulletinPhotos() {
   });
   return Array.from(merged.entries())
     .map(([key, item]) => ({ key, sourceType: 'chat', ...(item || {}) }))
-    .filter(isBulletinPhotoItem)
+    .filter(item => canCurrentUserSeeBulletinItem(item) && isBulletinPhotoItem(item))
     .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
 }
 
@@ -4252,12 +4315,16 @@ function showScreensaverSlide(idx) {
     cap.style.opacity = '1';
   };
 
+  let directHref = '';
   screensaverFadeTimer = setTimeout(() => {
     screensaverFadeTimer = null;
     if (!state.isPhotoScreensaverActive) return;
     const direct = resolveChatPhotoUrl(item);
     const legacyFid = item.fileId || item.photoFileId || item.telegramFileId;
-    img.onload = () => reveal();
+    img.onload = () => {
+      screensaverConsecutiveErrors = 0;
+      reveal();
+    };
     img.onerror = () => {
       if (legacyFid && !img.dataset.ssRetried) {
         img.dataset.ssRetried = '1';
@@ -4270,15 +4337,23 @@ function showScreensaverSlide(idx) {
           refreshGoogleAlbumsIfStale(true, item.albumKey || null);
         }
       }
-      if (screensaverPhotos.length > 1) {
+      screensaverConsecutiveErrors++;
+      if (screensaverPhotos.length > 1 && screensaverConsecutiveErrors < screensaverPhotos.length) {
         screensaverIndex = (screensaverIndex + 1) % screensaverPhotos.length;
         showScreensaverSlide(screensaverIndex);
       } else {
+        screensaverConsecutiveErrors = 0;
         stopPhotoScreensaver('broken_photo');
       }
     };
     delete img.dataset.ssRetried;
     if (direct) {
+      try { directHref = new URL(direct, location.href).href; } catch (_) { directHref = direct; }
+      if (img.src === directHref && img.complete && img.naturalWidth > 0) {
+        screensaverConsecutiveErrors = 0;
+        reveal();
+        return;
+      }
       img.src = direct;
     } else if (legacyFid) {
       loadLegacyPhotoIntoImg(legacyFid, img);
@@ -4759,6 +4834,7 @@ function ensureChatPhotoBrowserOverlay() {
   ov.addEventListener('pointerdown', () => resetPhotoBrowserIdleTimer(), { passive: true });
 
   NanaCore.bindFeatherTap($('cpb-close-btn'), () => {
+    NanaCore.swallowGhostClick?.();
     window.closeChatPhotoBrowser();
   }, { instant: true });
 

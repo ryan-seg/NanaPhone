@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
   set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast, goOffline, goOnline
-} from "./nana-core.js?v=2.9.53";
+} from "./nana-core.js?v=2.9.54";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -114,12 +114,11 @@ function evaluateExtraTelegramBatteryAlerts(level, charging) {
 
   if (charging === true && settings.tgAlertPluggedDrainEnabled !== false) {
     const pluggedThresh = Math.max(0, Number(settings.lowPowerPluggedThresholdPct ?? 40) || 0);
-    const alertLevel = pluggedThresh > 0 ? pluggedThresh : 40;
-    if (prevLvl > alertLevel && level <= alertLevel) {
+    if (pluggedThresh > 0 && prevLvl > pluggedThresh && level <= pluggedThresh) {
       fireWithCooldown(
         'lastPluggedDrainAlertAt',
         4 * 60 * 60 * 1000,
-        `⚠️🔋 Nana's tablet is plugged in, but battery has dropped to ${level}%${pluggedThresh > 0 ? ' — automatic Battery Saver is now ON' : ''}. The charger or cable may need checking.`
+        `⚠️🔋 Nana's tablet is plugged in, but battery has dropped to ${level}% — automatic Battery Saver is now ON. The charger or cable may need checking.`
       );
     }
   }
@@ -646,8 +645,8 @@ function ensureCareHomeModal() {
       ${row.map(k => {
         const isAction = k === '⌫' || k === 'CLR';
         const bg = k === 'CLR' ? '#7f1d1d' : (k === '⌫' ? '#475569' : '#1e293b');
-        const w = isAction ? '86px' : '64px';
-        return `<button type="button" class="ch-key-btn" data-chkey="${k}" style="width:${w};height:50px;background:${bg};color:#fff;border:2px solid #94a3b8;border-radius:14px;font-size:1.4rem;font-weight:900;cursor:pointer;box-shadow:0 4px 10px rgba(0,0,0,0.45);">${k}</button>`;
+        const w = isAction ? 'flex:1.35;max-width:86px;' : 'flex:1;max-width:64px;';
+        return `<button type="button" class="ch-key-btn" data-chkey="${k}" style="${w}min-width:0;height:50px;background:${bg};color:#fff;border:2px solid #94a3b8;border-radius:14px;font-size:clamp(1.05rem,3.6vw,1.4rem);font-weight:900;cursor:pointer;box-shadow:0 4px 10px rgba(0,0,0,0.45);padding:0;">${k}</button>`;
       }).join('')}
     </div>
   `).join('');
@@ -831,6 +830,19 @@ async function handleCareHomeKeyPress(key) {
     if (h === EXPECTED_PIN_HASH) {
       window.closeCareHomeStaffModal(false);
       window.openAdminSettingsUnlocked?.();
+    } else {
+      const disp = $('care-home-typed-display');
+      if (disp) {
+        disp.innerText = 'Incorrect PIN';
+        disp.style.color = '#f87171';
+      }
+      setTimeout(() => {
+        careHomeTypedText = '';
+        if (disp) {
+          disp.innerText = '';
+          disp.style.color = '#fef08a';
+        }
+      }, 650);
     }
   }
 }
@@ -948,7 +960,20 @@ function syncUnpluggedBannerAndVoice(level, isCharging) {
           state.screensaverPowerReductionPct = 0;
         } else {
           const drop = pluggedPeakBatteryLevel - level;
-          if (level >= 98) {
+          if (level >= 45 && level <= 62) {
+            if (window._flatProtLvl == null || Math.abs(level - window._flatProtLvl) > 2) {
+              window._flatProtLvl = level;
+              window._flatProtSinceMs = Date.now();
+            } else if (Date.now() - (window._flatProtSinceMs || Date.now()) >= 4 * 60 * 60 * 1000) {
+              pluggedPeakBatteryLevel = level;
+              try { localStorage.setItem('nana_plugged_peak_batt', String(level)); } catch (_) {}
+              state.isBatteryDecreasingWhilePlugged = false;
+              state.screensaverPowerReductionPct = 0;
+            }
+          } else {
+            window._flatProtLvl = null;
+          }
+          if (level >= 98 || pluggedPeakBatteryLevel <= level) {
             state.isBatteryDecreasingWhilePlugged = false;
             state.screensaverPowerReductionPct = 0;
           } else if (drop === 1) {
@@ -1078,7 +1103,8 @@ function recordBatteryDiagSampleIfNeeded(level, charging) {
   if (!changed) return;
 
   let ctxScr = 'home';
-  if ($('night-dimmer')?.style.display === 'flex') ctxScr = 'night';
+  if (state.currentState && state.currentState !== 'idle') ctxScr = 'call';
+  else if ($('night-dimmer')?.style.display === 'flex') ctxScr = 'night';
   else if (state.isPhotoScreensaverActive) ctxScr = 'photo_frame';
   else if (document.body.classList.contains('screen-dimmed')) ctxScr = 'dimmed';
   else ctxScr = getNanaCurrentScreenState();
@@ -1356,8 +1382,18 @@ if (role === 'nana') {
     pill = document.createElement('button');
     pill.id = 'nana-telemetry-paused-pill';
     pill.type = 'button';
-    pill.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:260;display:none;align-items:center;gap:6px;padding:7px 13px;border-radius:999px;border:2px solid #fde047;background:rgba(15,23,42,0.92);color:#fef08a;font-size:0.88rem;font-weight:900;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,0.5);';
-    pill.onclick = () => window.toggleTelemetryPauseMode?.(false);
+    pill.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:135;display:none;align-items:center;gap:6px;padding:7px 13px;border-radius:999px;border:2px solid #fde047;background:rgba(15,23,42,0.92);color:#fef08a;font-size:0.88rem;font-weight:900;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,0.5);touch-action:none;';
+    let holdTimer = null;
+    const cancelHold = () => { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } };
+    pill.addEventListener('pointerdown', () => {
+      cancelHold();
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        window.toggleTelemetryPauseMode?.(false);
+      }, 2000);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => pill.addEventListener(ev, cancelHold));
+    pill.title = 'Hold for 2 seconds to resume status updates';
     document.body.appendChild(pill);
     return pill;
   };
@@ -1390,7 +1426,7 @@ if (role === 'nana') {
         lastKnownTouchAtMs = getNowMs();
         try { localStorage.setItem(LAST_TOUCH_LOCAL_KEY, String(lastKnownTouchAtMs)); } catch (_) {}
         if (firebaseConnected) {
-          onDisconnect(refs.presence).update({ online: false, disconnectedAt: Date.now() }).catch(() => {});
+          onDisconnect(refs.presence).update({ online: false, disconnectedAt: serverTimestamp() }).catch(() => {});
           writeConnectedPresence();
         }
         recordBackgroundHeartbeat(true);
@@ -1451,7 +1487,7 @@ if (role === 'nana') {
         onDisconnect(refs.presence).cancel().catch(() => {});
         return;
       }
-      onDisconnect(refs.presence).update({ online: false, disconnectedAt: Date.now() }).catch(() => {});
+      onDisconnect(refs.presence).update({ online: false, disconnectedAt: serverTimestamp() }).catch(() => {});
       if (prevPresenceReady) {
         writeConnectedPresence();
         evaluateNanaBatteryChatAlerts();
@@ -1703,7 +1739,8 @@ function getSimpleNanaStatusSummary() {
   const st = state.callSnap?.status || 'idle';
   if (st !== 'idle' && !isCallStateStale(state.callSnap, isOffline, silenceSec)) {
     const otherId = state.callSnap.callerId === 'nana' ? state.callSnap.targetId : state.callSnap.callerId;
-    const withName = esc(FAMILY_NAMES[otherId] || state.callSnap.callerName || 'Family');
+    const fallbackName = state.callSnap.callerId === 'nana' ? 'Family' : (state.callSnap.callerName || 'Family');
+    const withName = esc(FAMILY_NAMES[otherId] || fallbackName);
     if (st === 'connected') return { border: '#f87171', text: `🔴 In a call with ${withName}` };
     return {
       border: '#f87171',
@@ -1797,11 +1834,15 @@ export function updateFamilyPresenceBanner() {
     ? `<span class="fam-tg-status-line" style="color:#4ade80;font-size:0.88rem;">✅ Telegram connected — Nana can call you</span>`
     : `<span class="fam-tg-status-line" style="color:#93c5fd;font-size:0.86rem;">📞 You can call Nana anytime • Connect Telegram below to also receive calls</span>`;
 
-  card.innerHTML = `<div style="font-size:1.05rem;font-weight:900;color:#fef08a;margin-bottom:2px;">${summary.text}</div><span class="fam-touch-batt-line" style="color:#cbd5e1;font-size:0.9rem;">${touchText}${battText}</span>${todayLineHtml}<br>${tgStatus}`;
+  const battWarnObj = (role === 'family' && isAdminFamilyMember) ? analyzeBatteryDiagSamples(getFiltered48hEntries(state.diagLogSnap)) : null;
+  const battWarnHtml = (battWarnObj && /⚠️|weak charger|Draining even while dimmed/.test(battWarnObj.diagnosis || ''))
+    ? `<br><span style="color:#fbbf24;font-size:0.84rem;font-weight:800;">🔋 ${esc(battWarnObj.diagnosis)}</span>`
+    : '';
+  card.innerHTML = `<div style="font-size:1.05rem;font-weight:900;color:#fef08a;margin-bottom:2px;">${summary.text}</div><span class="fam-touch-batt-line" style="color:#cbd5e1;font-size:0.9rem;">${touchText}${battText}</span>${todayLineHtml}${battWarnHtml}<br>${tgStatus}`;
 
   const lastAliveMs = Math.max(Number(p.lastPing || 0), Number(p.lastConnectedAt || 0));
   const lastSeenMs = Math.max(lastAliveMs, Number(p.disconnectedAt || 0), Number(p.appStateChangedAt || 0));
-  const silenceSec = lastSeenMs ? Math.floor((Date.now() - (lastAliveMs || lastSeenMs)) / 1000) : 0;
+  const silenceSec = lastSeenMs ? Math.floor((getNowMs() - (lastAliveMs || lastSeenMs)) / 1000) : 0;
   // A paused tablet goes quiet on purpose, so silence doesn't mean it is offline
   const isOffline = !NanaCore.isTelemetryPaused?.() && ((p.online === false) || (lastAliveMs > 0 && silenceSec > 75));
   const st = state.callSnap?.status || 'idle';
@@ -2423,13 +2464,19 @@ if (role === 'nana') {
     const cur = getNanaCurrentScreenState();
     if (cur !== prevScreenTrack.screen) {
       const stayedMs = Date.now() - prevScreenTrack.enteredAt;
-      const wasTrackable = ['Family Chat', 'Video Player', 'Classic FM Radio', 'Patience'].includes(prevScreenTrack.screen);
+      const wasTrackable = ['chat', 'video_playing', 'video_paused', 'radio', 'patience'].includes(prevScreenTrack.screen);
       if (wasTrackable && stayedMs >= 300 && stayedMs < 5000 && (!state.currentState || state.currentState === 'idle')) {
         logUxFriction('abandoned_screen', `Left ${prevScreenTrack.screen} after ${(stayedMs / 1000).toFixed(1)}s`, { stayedMs });
       }
       prevScreenTrack = { screen: cur, enteredAt: Date.now() };
     }
   }, 1000);
+
+  window.dismissNanaScreensaver = () => {
+    hooks.stopPhotoScreensaver?.('remote_assist');
+    window.wakeFromNightMode?.();
+    window.wakeScreenAndResetDimTimer?.();
+  };
 
   // 4. Remote Helper Actions listener
   onValue(refs.remoteAssistCmd, (snap) => {
@@ -2448,22 +2495,22 @@ if (role === 'nana') {
       window.closeChatPhotoBrowser?.();
       window.closeReplyChooser?.();
       window.dismissCallConfirm?.();
+      window.hideImportantMessageForCall?.();
       if ($('nana-question-modal')) $('nana-question-modal').style.display = 'none';
       window.closeCareHomeStaffModal?.(false);
       window.switchNanaMainTab?.('calls', true);
-      window.wakeScreenAndResetDimTimer?.();
       window.dismissNanaScreensaver?.();
     } else if (action === 'close_popups') {
       window.closeSeniorKeyboard?.(true);
       window.closeChatPhotoBrowser?.();
       window.closeReplyChooser?.();
       window.dismissCallConfirm?.();
+      window.hideImportantMessageForCall?.();
       if ($('nana-question-modal')) $('nana-question-modal').style.display = 'none';
       window.closeCareHomeStaffModal?.(false);
       window.wakeScreenAndResetDimTimer?.();
     } else if (action === 'play_latest_voice') {
       window.dismissNanaScreensaver?.();
-      window.wakeScreenAndResetDimTimer?.();
       if ($('bulletin-modal')?.style.display !== 'flex') window.openFamilyBulletin?.();
       const entries = Object.entries(state.bulletinSnap || {})
         .filter(([, m]) => m && (m.type === 'voice' || m.voiceUrl || m.audioUrl) && !m.fromNana && m.author?.toLowerCase() !== 'nana')
@@ -2476,15 +2523,12 @@ if (role === 'nana') {
       hooks.pauseVideo?.('remote_assist');
     } else if (action === 'wake_screen') {
       window.dismissNanaScreensaver?.();
-      window.wakeScreenAndResetDimTimer?.();
     } else if (action === 'open_launcher') {
       window.dismissNanaScreensaver?.();
-      window.wakeScreenAndResetDimTimer?.();
       window.AndroidBridge?.unlockAdminForFiveMinutes?.();
       window.AndroidBridge?.openLenovoLauncher?.();
     } else if (action === 'open_android_settings') {
       window.dismissNanaScreensaver?.();
-      window.wakeScreenAndResetDimTimer?.();
       window.AndroidBridge?.unlockAdminForFiveMinutes?.();
       window.AndroidBridge?.openAndroidSettings?.();
     } else if (action === 'relock_kiosk') {
@@ -3429,7 +3473,7 @@ function analyzeBatteryDiagSamples(diagEntries) {
     diagnosis = 'Collecting battery history — check back after 30–60 mins.';
   } else if (suddenBigDrop) {
     diagnosis = 'Sudden big drop detected — battery health may be wearing out.';
-  } else if (latest.charging && pluggedHours >= 12 && pluggedDelta <= -3 && maxLvl < 95) {
+  } else if (latest.charging && pluggedHours >= 12 && ((pluggedDelta <= -3 && maxLvl < 95) || pluggedDelta <= -5)) {
     // Lenovo's protection mode holds roughly 40-60%, so a slow fall inside that range may be normal
     const fell = `⚠️ Fell ${Math.round(-pluggedDelta)}% over ${Math.round(pluggedHours)}h while plugged in (now ${latest.level}%)`;
     diagnosis = (minLvl >= 40 && maxLvl <= 62)
@@ -3496,7 +3540,7 @@ if (role === 'family') {
     }
     const wasAsleep = hiddenAtMs && Date.now() - hiddenAtMs > 30000;
     hiddenAtMs = 0;
-    if (!wasAsleep || (state.currentState && state.currentState !== 'idle')) return;
+    if (!wasAsleep || (state.currentState && state.currentState !== 'idle' && !isCallStateStale(state.callSnap))) return;
     // The old connection is often dead without the phone noticing, so reconnect straight away
     setFamilyStatusChecking();
     goOffline(db);

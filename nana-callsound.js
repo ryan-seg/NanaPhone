@@ -2,7 +2,7 @@
 // Keeps numbers only (frequency balance, gaps, whistles, short sounds): no audio is ever recorded or sent.
 // It listens to copies of the call tracks, so it cannot change what anyone hears.
 
-const TICK_MS = 650;
+const TICK_MS = 500;
 const BLOCK_SEC = 0.01;
 const LOUD = 0.01;           // about -40 dB: somebody or something is making a sound
 const DEAD = 0.0003;         // about -70 dB: complete silence, quieter than any real room
@@ -168,9 +168,12 @@ export function startCallSoundMeter(ctx, getPoints, getStateKey) {
   const refreshTaps = () => {
     const points = getPoints();
     Object.entries(points).forEach(([name, src]) => {
+      if (!src || src.readyState === 'ended') {
+        closeTap(name);
+        return;
+      }
       if (taps[name]?.src === src) return;
       closeTap(name);
-      if (!src || src.readyState === 'ended') return;
       const node = src instanceof MediaStreamTrack ? ctx.createMediaStreamSource(new MediaStream([src])) : src;
       taps[name] = { src, meter: createMeter(ctx, node) };
     });
@@ -181,7 +184,7 @@ export function startCallSoundMeter(ctx, getPoints, getStateKey) {
     if (stopped || ctx.state !== 'running') return;
     const began = performance.now();
     try {
-      if (ticks % 3 === 0) refreshTaps();
+      refreshTaps();
       const key = getStateKey();
       Object.values(taps).forEach(t => t.meter.measure(key));
     } catch (err) {

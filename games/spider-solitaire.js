@@ -614,7 +614,13 @@ function createCardAudio(initialEnabled = true) {
     playCardSlide,
     playSoftThud,
     playSuitComplete,
-    playVictory
+    playVictory,
+    close: () => {
+      if (ctx) {
+        try { ctx.close().catch(() => {}); } catch (_) {}
+        ctx = null;
+      }
+    }
   };
 }
 
@@ -815,8 +821,8 @@ export function createSpiderSolitaire(mountEl, options = {}) {
 
     <div class="ss-modal-backdrop" data-ss="new-confirm-modal">
       <div class="ss-modal-card">
-        <h2 class="ss-modal-title">⚠️ Restart This Game?</h2>
-        <p class="ss-modal-sub">This will restart the game. Are you sure?</p>
+        <h2 class="ss-modal-title">⚠️ Start a Brand-New Game?</h2>
+        <p class="ss-modal-sub">This will clear your current cards and deal a brand-new game. Are you sure?</p>
         <div class="ss-modal-actions">
           <button type="button" class="ss-btn ss-btn-keep" data-ss="new-final-no">No</button>
           <button type="button" class="ss-btn ss-btn-confirm-new" data-ss="new-final-yes">Yes</button>
@@ -879,6 +885,10 @@ export function createSpiderSolitaire(mountEl, options = {}) {
   const stuckModal      = q('stuck-modal');
   const stuckBackBtn    = q('stuck-back');
   let stuckOpenedAtMs = 0;
+  let newModalOpenedAtMs = 0;
+  let newConfirmOpenedAtMs = 0;
+  let dealSessionId = 0;
+  let winnableCheckTimer = null;
   const winSummary     = q('win-summary');
   const relaxedToggleBtn  = q('relaxed-toggle');
   const autoHintToggleBtn = q('autohint-toggle');
@@ -2109,7 +2119,10 @@ export function createSpiderSolitaire(mountEl, options = {}) {
       const wrap = g.dragStackEl;
       wrap.style.transition = 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
       wrap.style.transform = `translate3d(${g.firstRect.left}px, ${g.firstRect.top}px, 0) scale(1)`;
+      let finished = false;
       const done = () => {
+        if (finished) return;
+        finished = true;
         wrap.remove();
         g.sourceEls?.forEach(el => el.classList.remove('is-dragging-hidden'));
         isAnimating = false;
@@ -2259,9 +2272,11 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     const dealtIds = new Set(res.dealt.map(d => d.card.id));
     renderBoard(dealtIds);
 
+    const myDealSession = ++dealSessionId;
     let remaining = res.dealt.length;
     res.dealt.forEach((entry, i) => {
       setTimeout(() => {
+        if (destroyed || myDealSession !== dealSessionId) return;
         audio.playCardSlide();
         const dstEl = colEls[entry.colIdx].querySelector(`[data-card-id="${entry.card.id}"]`);
         if (!dstEl) {
@@ -2289,6 +2304,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
           if (done) return;
           done = true;
           fly.remove();
+          if (destroyed || myDealSession !== dealSessionId) return;
           dstEl.style.opacity = '';
           remaining--;
           if (remaining <= 0) finishDeal();
@@ -2299,6 +2315,7 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     });
 
     function finishDeal() {
+      if (destroyed || myDealSession !== dealSessionId) return;
       isAnimating = false;
       lastDealAtMs = Date.now();
       const completedRuns = extractCompletedRuns(gameState);
@@ -2658,6 +2675,10 @@ export function createSpiderSolitaire(mountEl, options = {}) {
     getAdaptiveStats: () => JSON.parse(JSON.stringify(adaptiveStats)),
     destroy: () => {
       destroyed = true;
+      dealSessionId++;
+      clearTimeout(winnableCheckTimer);
+      winnableCheckTimer = null;
+      audio.close?.();
       saveAdaptiveStats(true);
       clearInterval(autoHintInterval);
       autoHintInterval = null;

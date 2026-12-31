@@ -1,10 +1,10 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast, limitToFirst, goOffline, goOnline } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, serverTimestamp, query, limitToLast, limitToFirst, goOffline, goOnline } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.53";
+export const APP_VERSION = "2.9.54";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, query, limitToLast, limitToFirst, goOffline, goOnline };
+export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, serverTimestamp, query, limitToLast, limitToFirst, goOffline, goOnline };
 
 // --- 1. VERSION GUARD & CACHE BUSTER ---
 (function versionGuard() {
@@ -353,7 +353,7 @@ export const settings = {
   photoScreensaverEnabled: true, photoScreensaverDelaySec: 120, photoScreensaverIntervalSec: 30,
   photoScreensaverBrightness: 65, photoScreensaverShowCaption: true, photoScreensaverShowAlbumName: true,
   photoScreensaverMaxPhotos: 20, photoScreensaverSource: 'both', photoScreensaverOrder: 'recent_plus_shuffle',
-  eveningCalmEnabled: true, eveningCalmStartHour: 16, eveningCalmEndHour: 21,
+  eveningCalmEnabled: true, eveningCalmStartHour: 16, eveningCalmEndHour: null,
   eveningCalmWarmTint: true, eveningCalmAlbumsBias: true,
   restlessnessAlertsEnabled: true, restlessnessEveningOnly: false,
   restlessnessThreshold: 3, restlessnessWindowMin: 15, restlessnessCooldownMin: 45,
@@ -519,13 +519,19 @@ window.speakNote = (txt) => {
 // When a button closes its own screen on touch, the browser still sends a click on release, which lands on
 // whatever is underneath. Call this from such a button so that click is dropped.
 export function swallowGhostClick() {
+  let fallbackTimer = null;
   const stop = (ev) => { ev.preventDefault(); ev.stopImmediatePropagation(); done(); };
-  const released = () => setTimeout(done, 350);
+  const released = () => {
+    clearTimeout(fallbackTimer);
+    fallbackTimer = setTimeout(done, 350);
+  };
   const done = () => {
+    clearTimeout(fallbackTimer);
     window.removeEventListener('click', stop, true);
     window.removeEventListener('pointerup', released, true);
     window.removeEventListener('pointercancel', released, true);
   };
+  fallbackTimer = setTimeout(done, 400);
   window.addEventListener('click', stop, true);
   window.addEventListener('pointerup', released, true);
   window.addEventListener('pointercancel', released, true);

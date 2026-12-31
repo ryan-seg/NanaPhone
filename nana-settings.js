@@ -1,7 +1,7 @@
 import {
   $, NanaCore, EXPECTED_PIN_HASH, sha256Hex,
   ref, set, update, onValue, remove
-} from "./nana-core.js?v=2.9.53";
+} from "./nana-core.js?v=2.9.54";
 
 const {
   CONFIG, SERVICE_TOKEN, role, callerId, activeFamilyMember, isAdminFamilyMember,
@@ -176,7 +176,7 @@ const fmtDelay = (sec) => {
         </div>
         ${isAdminFamilyMember ? `<div class="settings-card">
           <div class="settings-label"><span>👥 Family Members &amp; Call Grid</span></div>
-          <div class="settings-sub" style="margin-bottom:6px;">Add new family members, edit names &amp; face-cropped photos, and copy personal links (top 7 recent Telegram-connected appear on Nana's grid alongside Patience).</div>
+          <div class="settings-sub" style="margin-bottom:6px;">Add new family members, edit names &amp; face-cropped photos, and copy personal links (top 8 recent Telegram-connected appear on Nana's grid alongside Patience).</div>
           <button class="opt-btn" style="width:100%;background:#0f766e;border-color:#5eead4;color:#fff;" onclick="closeSettingsModal(); openFamilyMembersModal();">👥 Add / Manage Family Members</button>
         </div>` : ''}
       </div>
@@ -191,13 +191,15 @@ const fmtDelay = (sec) => {
           <div class="opt-row" style="margin-bottom:8px;">${optBtns('callVolume', [[30,'30%'],[50,'50%'],[70,'70%'],[85,'85%'],[100,'100%']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">🎻 Classic FM Radio Volume:</div>
           <div class="opt-row" style="margin-bottom:8px;">${optBtns('radioVolume', [[5,'5%'],[10,'10%'],[15,'15%'],[25,'25%'],[45,'45%'],[60,'60%'],[75,'75%'],[90,'90%'],[100,'100%']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">🎬 Video Player Volume:</div>
+          <div class="opt-row" style="margin-bottom:8px;">${optBtns('videoVolume', [[25,'25%'],[50,'50%'],[75,'75%'],[100,'100%']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">🔔 Incoming Call Ringing Volume:</div>
           <div class="opt-row">${optBtns('ringVolume', [[30,'30%'],[50,'50%'],[70,'70%'],[85,'85%'],[100,'100%']])}</div>
         </div>
         <div class="settings-card">
           <div class="settings-label"><span>🎵 Nana's Ringtone, Auto-Answer &amp; Duration</span></div>
           <div class="opt-row" style="margin-bottom:8px;">
-            ${[['uk-phone','☎️ Phone'],['westminster','🕰️ Chime'],['marimba','🎵 Marimba'],['bell','🔔 Bell'],['nana_song1.mp3','🎶 Song 1'],['nana_song2.mp3','🎶 Song 2']].map(([t,l]) => `<button class="opt-btn" data-skey="ringtone" data-sval="${t}" onclick="previewAndSetTone('${t}')">${l}</button>`).join('')}
+            ${[['uk-phone','☎️ Phone'],['westminster','🕰️ Chime'],['marimba','🎵 Marimba'],['bell','🔔 Bell'],['nana_song1.mp3','🎶 Song 1']].map(([t,l]) => `<button class="opt-btn" data-skey="ringtone" data-sval="${t}" onclick="previewAndSetTone('${t}')">${l}</button>`).join('')}
           </div>
           <div class="opt-row" style="margin-bottom:8px;">
             ${optBtns('autoAnswer', [[false,'👆 Tap to Answer'],[true,'⚡ Auto-Answer (10s)']])}
@@ -226,7 +228,7 @@ const fmtDelay = (sec) => {
           <div class="settings-sub" style="margin-bottom:4px;">💬 Tapping Message Box on Nana's Tablet Opens:</div>
           <div class="opt-row" style="margin-bottom:6px;">${optBtns('nanaMessageEntryMode', [['choice','💬 Choice Screen'],['keyboard','⌨️ Keyboard'],['voice','🎙️ Voice Message']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">🗣️ Tablet Quietly Says &quot;I'm listening. Just start talking&quot; When Recording:</div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceRecordingPrompt', [[true,'🗣️ Voice Prompt ON'],[false,'🔇 Off (Text Only)']])}</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceRecordingPrompt', [[true,'🗣️ Voice Prompt ON'],[false,'🔇 Off (Silent)']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">⏱️ Voice Recording Base Time:</div>
           <div class="opt-row" style="margin-bottom:6px;">${optBtns('voiceMessageMaxSec', [[15,'15s'],[20,'20s'],[30,'30s'],[45,'45s'],[60,'60s']])}</div>
           <div class="settings-sub" style="margin-bottom:4px;">➕ Auto-Extend While Nana Is Still Talking (+15s automatically):</div>
@@ -372,18 +374,25 @@ const fmtDelay = (sec) => {
             <button type="button" class="opt-btn" data-skey="tgAlertPluggedIn" data-sval="true" onclick="toggleSetting('tgAlertPluggedIn')">🔌 Plugged Back In</button>
             <button type="button" class="opt-btn" data-skey="tgAlertBattery50" data-sval="true" onclick="toggleSetting('tgAlertBattery50')">🔋 Battery at 50%</button>
             <button type="button" class="opt-btn" data-skey="tgAlertPluggedDrainEnabled" data-sval="true" onclick="toggleSetting('tgAlertPluggedDrainEnabled')">📉 Plugged-In Drain</button>
-            <button type="button" class="opt-btn" data-skey="tgAlertReturnAfterIdleEnabled" data-sval="true" onclick="toggleSetting('tgAlertReturnAfterIdleEnabled')">👋 Back After Idle</button>
           </div>
-          <div class="settings-sub" style="margin-bottom:4px;">👋 "Back After Idle" — alert family only after not using tablet for:</div>
-          <div class="opt-row" style="margin-bottom:6px;">${optBtns('tgAlertReturnAfterIdleHours', [[2,'2h'],[3,'3h'],[4,'4h'],[6,'6h'],[8,'8h']])}</div>
-          <div class="settings-sub" style="margin-bottom:4px;">🌅 Exclude morning use before:</div>
-          <div class="opt-row" style="margin-bottom:8px;">${optBtns('tgAlertReturnExcludeMorningUntilHour', [[0,'No Exclusion'],[9,'9am'],[10,'10am'],[11,'11am'],[12,'12pm']])}</div>
           <div class="opt-row" style="margin-bottom:8px;">
             <button class="opt-btn" onclick="muteBatteryVoiceForHours(0)">🔊 Unmute Battery Voice</button>
           </div>
           <div class="opt-row">
             ${[1,4,12,24].map(h => `<button class="opt-btn" onclick="muteBatteryVoiceForHours(${h})">🔇 Mute ${h}h</button>`).join('')}
           </div>
+        </div>
+        <div class="settings-card">
+          <div class="settings-label"><span>👋 Return &amp; Repeated Calls Telegram Alerts</span><span class="lbl-restlessness-summary" style="font-size:0.86rem;"></span></div>
+          <div class="settings-sub" style="margin-bottom:4px;">Alert family Telegram group (hidden from Nana):</div>
+          <div class="opt-row" style="margin-bottom:8px;">
+            <button type="button" class="opt-btn" data-skey="tgAlertReturnAfterIdleEnabled" data-sval="true" onclick="toggleSetting('tgAlertReturnAfterIdleEnabled')">👋 Back After Idle</button>
+            <button type="button" class="opt-btn" data-skey="restlessnessAlertsEnabled" data-sval="true" onclick="toggleSetting('restlessnessAlertsEnabled')">💛 Repeated Unanswered Calls</button>
+          </div>
+          <div class="settings-sub" style="margin-bottom:4px;">👋 "Back After Idle" — alert family only after not using tablet for:</div>
+          <div class="opt-row" style="margin-bottom:6px;">${optBtns('tgAlertReturnAfterIdleHours', [[2,'2h'],[3,'3h'],[4,'4h'],[6,'6h'],[8,'8h']])}</div>
+          <div class="settings-sub" style="margin-bottom:4px;">🌅 Exclude morning use before:</div>
+          <div class="opt-row">${optBtns('tgAlertReturnExcludeMorningUntilHour', [[0,'No Exclusion'],[9,'9am'],[10,'10am'],[11,'11am'],[12,'12pm']])}</div>
         </div>
       </div>
     </details>
@@ -493,14 +502,14 @@ const fmtDelay = (sec) => {
             <button type="button" class="opt-btn controls-action-btn" id="remote-push-apk-btn" style="background:#059669;border-color:#6ee7b7;color:#fff;" onclick="pushApkUpdateToTablet()">📲 Push APK</button>
           </div>
         </div>` : ''}
-        <div class="settings-card" id="test-links-card">
+        ${role !== 'nana' ? `<div class="settings-card" id="test-links-card">
           <div class="settings-label"><span>🧪 Test Calls Without Nana</span></div>
           <div class="settings-sub">Practice calls in a private sandbox without ringing Nana's tablet.</div>
           <div class="opt-row">
             <button class="opt-btn" onclick="copyTestLink('nana')">📋 Copy "Pretend Nana" link</button>
             <button class="opt-btn" onclick="copyTestLink('family')">📋 Copy "Me" link</button>
           </div>
-        </div>
+        </div>` : ''}
         <div class="settings-card">
           <div class="settings-label"><span>🔧 Telegram Bot Sync &amp; Webhook</span><span id="lbl-sync-status" style="font-size:0.9rem;color:#38bdf8;"></span></div>
           <button class="opt-btn" style="width:100%;background:#0284c7;border-color:#38bdf8;color:#fff;" onclick="forceWebhookAndMemberSync()">🔄 Flush Telegram Queue &amp; Sync Contacts Now</button>
@@ -826,14 +835,24 @@ window.adminExecuteAction = (action) => {
 };
 
 // --- 5. REMOTE SETTINGS MODAL & UPDATERS ---
+let settingsPauseTickTimer = null;
 window.openSettingsModal = () => {
   if (role === 'family' && !isAdminFamilyMember) return;
   const cards = $('shared-settings-cards'), mount = $('family-settings-mount');
   if (cards && mount && cards.parentElement !== mount) mount.appendChild(cards);
   refreshSettingsUI();
   $('settings-modal').style.display = 'flex';
+  clearInterval(settingsPauseTickTimer);
+  settingsPauseTickTimer = setInterval(() => {
+    if ($('settings-modal')?.style.display === 'flex') refreshSettingsUI();
+    else { clearInterval(settingsPauseTickTimer); settingsPauseTickTimer = null; }
+  }, 15000);
 };
-window.closeSettingsModal = () => { $('settings-modal').style.display = 'none'; };
+window.closeSettingsModal = () => {
+  $('settings-modal').style.display = 'none';
+  clearInterval(settingsPauseTickTimer);
+  settingsPauseTickTimer = null;
+};
 
 window.updateSetting = async (key, value) => {
   settings[key] = value;
@@ -847,7 +866,11 @@ window.updateSetting = async (key, value) => {
 window.toggleSetting = (key) => window.updateSetting(key, !settings[key]);
 window.setCallingEnabled = (on) => window.updateSetting('callingEnabled', !!on);
 window.stepNanaCallVolume = (delta) => window.updateSetting('callVolume', Math.max(25, Math.min(100, (Number(settings.callVolume) || 85) + delta)));
-window.adjustNanaRadioVolume = (delta) => window.updateSetting('radioVolume', Math.max(2, Math.min(100, (Number(settings.radioVolume ?? 75)) + delta)));
+window.adjustNanaRadioVolume = (delta) => {
+  const cur = Number(settings.radioVolume ?? 75);
+  const safeCur = Number.isFinite(cur) ? cur : 75;
+  return window.updateSetting('radioVolume', Math.max(2, Math.min(100, safeCur + (Number(delta) || 0))));
+};
 
 window.setFamilyQuestionSilentMode = (silent) => {
   state.familyComposerSilent = !!silent;
@@ -943,7 +966,6 @@ window.pushApkUpdateToTablet = async () => {
 export function refreshSettingsUI() {
   const callingOn = !!settings.callingEnabled;
   document.body.classList.toggle('calling-off', !callingOn);
-  if ($('grid-header-title')) $('grid-header-title').innerText = callingOn ? 'Tap a photo to call family' : 'Family Chat & Radio';
   document.querySelectorAll('.calling-on-btn').forEach(b => b.classList.toggle('selected', callingOn));
   document.querySelectorAll('.calling-off-btn').forEach(b => b.classList.toggle('selected', !callingOn));
   document.querySelectorAll('.calling-status-lbl').forEach(l => {
