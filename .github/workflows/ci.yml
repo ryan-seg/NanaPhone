@@ -20,3 +20,8 @@ jobs:
 
       - name: Run repository checks
         run: node scripts/check-repo.mjs
+
+      - name: Check for undefined names
+        run: |
+          npm install --no-save --no-package-lock --no-audit --no-fund eslint@9.39.5 globals@17.15.1
+          npx eslint -c scripts/eslint.config.mjs "*.js" "games/*.js"

@@ -1,7 +1,7 @@
 import { getApps, getApp, initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update, push, onValue, remove, runTransaction, onDisconnect, serverTimestamp, query, limitToLast, limitToFirst, goOffline, goOnline } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
-export const APP_VERSION = "2.9.54";
+export const APP_VERSION = "2.9.55";
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export { ref, set, update, push, onValue, remove, runTransaction, onDisconnect, serverTimestamp, query, limitToLast, limitToFirst, goOffline, goOnline };
@@ -535,6 +535,64 @@ export function swallowGhostClick() {
   window.addEventListener('click', stop, true);
   window.addEventListener('pointerup', released, true);
   window.addEventListener('pointercancel', released, true);
+}
+
+// The tap that wakes a sleeping screen (dimmed, night or photo frame) only wakes it, and taps in the next second are
+// ignored, so waking the tablet can't open "Call Phil?" or press a button Nana couldn't see. Calls are never held up.
+const WAKE_GUARD_MS = 1000;
+if (role === 'nana') {
+  const isIdle = () => !state.currentState || state.currentState === 'idle';
+  const heldPointers = new Set(); // Ignored touches whose finger is still down
+  let guardUntilMs = 0;
+  let ignoreClickUntilMs = 0;
+  let wake = null;
+
+  const sleepingScreen = () => {
+    if (!isIdle()) return '';
+    if ($('night-dimmer')?.style.display === 'flex') return 'night screen';
+    if (state.isPhotoScreensaverActive) return 'photo frame';
+    return document.body.classList.contains('screen-dimmed') ? 'dimmed screen' : '';
+  };
+  // Stops the tap reaching what is under it; the window listeners that wake the screen and note the touch still run
+  const block = (ev) => {
+    ev.stopPropagation();
+    if (ev.cancelable && ev.type === 'click') ev.preventDefault();
+  };
+  const logWake = () => {
+    const w = wake;
+    wake = null;
+    const under = document.elementFromPoint(w.x, w.y)?.closest('button, .family-card, [onclick]');
+    const label = (under?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 28);
+    if (label) NanaCore.logUxFriction?.('wake_tap', `Woke the ${w.from}; "${label}" underneath was not pressed`, { count: w.taps });
+  };
+
+  window.addEventListener('pointerdown', (ev) => {
+    const now = Date.now();
+    const from = sleepingScreen();
+    state.isWakeTap = !!from || (now < guardUntilMs && isIdle());
+    if (!state.isWakeTap) {
+      if (ev.isPrimary) heldPointers.clear(); // Android can drop a finger-up; never leave taps blocked
+      else heldPointers.delete(ev.pointerId);
+      ignoreClickUntilMs = 0;
+      return;
+    }
+    heldPointers.add(ev.pointerId);
+    block(ev);
+    if (from) {
+      guardUntilMs = now + WAKE_GUARD_MS;
+      if (!wake) setTimeout(logWake, WAKE_GUARD_MS + 200);
+      wake = { from, x: ev.clientX, y: ev.clientY, taps: 1 };
+      if (from === 'night screen') window.wakeFromNightMode?.();
+    } else if (wake) wake.taps++;
+  }, true);
+  ['pointerup', 'pointercancel'].forEach(type => window.addEventListener(type, (ev) => {
+    if (!heldPointers.delete(ev.pointerId)) return;
+    block(ev);
+    ignoreClickUntilMs = Date.now() + 400; // The browser's own click follows the release
+  }, true));
+  window.addEventListener('click', (ev) => {
+    if (ev.isTrusted && (heldPointers.size || Date.now() < ignoreClickUntilMs)) block(ev);
+  }, true);
 }
 
 export function bindFeatherTap(el, handler, options = {}) {

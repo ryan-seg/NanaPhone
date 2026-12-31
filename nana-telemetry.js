@@ -1,7 +1,7 @@
 import {
   $, NanaCore, esc, EXPECTED_PIN_HASH, sha256Hex,
-  set, update, remove, push, onValue, runTransaction, onDisconnect, query, limitToLast, goOffline, goOnline
-} from "./nana-core.js?v=2.9.54";
+  set, update, remove, push, onValue, runTransaction, serverTimestamp, onDisconnect, query, limitToLast, goOffline, goOnline
+} from "./nana-core.js?v=2.9.55";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID,
@@ -2355,7 +2355,7 @@ if (role === 'nana') {
   window.addEventListener('pointerdown', (e) => {
     if (e.isPrimary === false) return;
     if (state.currentState && state.currentState !== 'idle') return;
-    if (state.isPhotoScreensaverActive || document.body.classList.contains('screen-dimmed')) return;
+    if (state.isWakeTap) return; // Logged as wake_tap
     uxStart = {
       id: e.pointerId,
       x: e.clientX,
@@ -2606,7 +2606,7 @@ function buildUxFrictionReviewReport(entries) {
     ``
   ];
 
-  const kindOrder = ['guard_reject', 'dead_tap', 'rage_tap', 'touch_cancel', 'voice_friction', 'kb_timeout', 'kb_backspace', 'abandoned_screen', 'call_friction'];
+  const kindOrder = ['guard_reject', 'dead_tap', 'rage_tap', 'touch_cancel', 'voice_friction', 'kb_timeout', 'kb_backspace', 'abandoned_screen', 'call_friction', 'wake_tap'];
   const summaryParts = kindOrder
     .filter(k => countsByKind[k])
     .map(k => `${k}=${countsByKind[k]}`);
@@ -2817,6 +2817,7 @@ function renderRyanUxFrictionAndHelper() {
     if (k === 'voice_friction') return '<span style="background:#065f46;color:#a7f3d0;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">🎙️ VOICE</span>';
     if (k === 'kb_timeout' || k === 'kb_backspace') return '<span style="background:#581c87;color:#e9d5ff;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">⌨️ KB</span>';
     if (k === 'call_friction') return '<span style="background:#831843;color:#fbcfe8;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">📞 CALL</span>';
+    if (k === 'wake_tap') return '<span style="background:#713f12;color:#fef08a;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">☀️ WOKE</span>';
     if (k === 'abandoned_screen') return '<span style="background:#3f3f46;color:#e4e4e7;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">🚪 LEFT</span>';
     return `<span style="background:#334155;color:#cbd5e1;padding:1px 6px;border-radius:6px;font-size:0.75rem;font-weight:800;">${esc(k)}</span>`;
   };
