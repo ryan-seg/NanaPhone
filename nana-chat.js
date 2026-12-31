@@ -1,6 +1,6 @@
 import {
   $, NanaCore, esc, ref, update, push, remove, onValue, query, limitToLast
-} from "./nana-core.js?v=2.9.54";
+} from "./nana-core.js?v=2.9.55";
 
 const {
   CONFIG, SERVICE_TOKEN, PORTAL_NODE_ID, role, activeFamilyMember,
@@ -1918,7 +1918,6 @@ let recLastHoldThreshold = 0;
 let recLastTvNoise = false;
 let recActiveSilenceSec = 6;
 let recActiveTvGuardMode = 'normal';
-let recLastHeardUiMs = 0;
 let recVadAvailable = false;
 let recManualDone = false;
 let recStopping = false;
@@ -2433,12 +2432,11 @@ function ensureVoiceRecordOverlay() {
       <button type="button" id="nana-rec-cancel-btn" style="padding:12px 22px;border-radius:16px;border:2px solid #f87171;background:#7f1d1d;color:#fee2e2;font-size:1.2rem;font-weight:900;cursor:pointer;">✖ Cancel</button>
       <button type="button" id="nana-rec-more-btn" style="padding:12px 22px;border-radius:16px;border:2px solid #38bdf8;background:#0f172a;color:#bae6fd;font-size:1.2rem;font-weight:800;cursor:pointer;">➕ More Time (+15s)</button>
     </div>
-    <div id="nana-rec-headline" style="font-size:clamp(2.1rem,5vw,3.2rem);font-weight:900;color:#fef08a;letter-spacing:1px;margin-bottom:6px;pointer-events:none;">🎙️ Getting microphone ready…</div>
-    <div id="nana-rec-countdown" style="font-size:clamp(1.1rem,2.6vw,1.4rem);font-weight:800;color:#cbd5e1;margin-bottom:6px;pointer-events:none;">Just talk normally to the tablet</div>
+    <div id="nana-rec-headline" style="font-size:clamp(2.1rem,5vw,3.2rem);font-weight:900;color:#fef08a;letter-spacing:1px;line-height:1.3;min-height:1.3em;margin-bottom:6px;pointer-events:none;">🎙️ Getting microphone ready…</div>
+    <div id="nana-rec-countdown" style="font-size:clamp(1.1rem,2.6vw,1.4rem);font-weight:800;color:#cbd5e1;line-height:1.4;min-height:1.4em;margin-bottom:6px;pointer-events:none;">Just talk normally to the tablet</div>
     <div style="width:min(560px,90vw);padding:4px 0;margin-bottom:6px;pointer-events:none;">
-      <div id="nana-rec-mic-label" style="font-size:clamp(1.05rem,2.4vw,1.25rem);font-weight:800;color:#7dd3fc;margin-bottom:6px;pointer-events:none;">Listening…</div>
       <div style="width:100%;height:14px;background:#1e293b;border-radius:999px;overflow:hidden;pointer-events:none;">
-        <div id="nana-rec-mic-bar" style="width:8%;height:100%;background:#38bdf8;border-radius:999px;transition:width 0.09s linear, background-color 0.15s ease;"></div>
+        <div id="nana-rec-mic-bar" style="width:8%;height:100%;background:#38bdf8;border-radius:999px;transition:width 0.3s ease-out, background-color 0.3s ease;"></div>
       </div>
     </div>
     <div style="width:min(560px,90vw);height:6px;background:#1e293b;border-radius:999px;overflow:hidden;margin-bottom:6px;pointer-events:none;">
@@ -2595,7 +2593,6 @@ window.startNanaVoiceRecording = async () => {
   recLastSpeechThreshold = 0;
   recLastHoldThreshold = 0;
   recLastTvNoise = false;
-  recLastHeardUiMs = 0;
   recVadAvailable = false;
   recFirstSpeechAtMs = 0;
   recPromptStartMs = 0;
@@ -2637,17 +2634,12 @@ window.startNanaVoiceRecording = async () => {
   const moreBtn = $('nana-rec-more-btn');
   const headlineEl = $('nana-rec-headline');
   const cdInitEl = $('nana-rec-countdown');
-  const micLblInitEl = $('nana-rec-mic-label');
   const micBarInitEl = $('nana-rec-mic-bar');
   if (headlineEl) {
     headlineEl.textContent = '🎙️ Getting microphone ready…';
     headlineEl.style.color = '#fef08a';
   }
   if (cdInitEl) cdInitEl.textContent = 'Just talk normally to the tablet';
-  if (micLblInitEl) {
-    micLblInitEl.textContent = 'Starting microphone…';
-    micLblInitEl.style.color = '#7dd3fc';
-  }
   if (micBarInitEl) {
     micBarInitEl.style.width = '8%';
     micBarInitEl.style.backgroundColor = '#38bdf8';
@@ -2946,10 +2938,6 @@ window.startNanaVoiceRecording = async () => {
     headlineEl.textContent = '🎙️ READY — SPEAK NOW';
     headlineEl.style.color = '#fef08a';
   }
-  if (micLblInitEl) {
-    micLblInitEl.textContent = 'Listening…';
-    micLblInitEl.style.color = '#7dd3fc';
-  }
 
   if (vadReady) {
     speakRecordingPrompt();
@@ -3047,7 +3035,6 @@ window.startNanaVoiceRecording = async () => {
             if (!hasSpoken) recFirstSpeechAtMs = now;
             hasSpoken = true;
             recLastSpeechAtMs = now;
-            recLastHeardUiMs = now;
             recTotalSpeechMs += 100;
           }
         } else {
@@ -3063,25 +3050,11 @@ window.startNanaVoiceRecording = async () => {
         }
 
         const micBarEl = $('nana-rec-mic-bar');
-        const micLblEl = $('nana-rec-mic-label');
         const hlEl = $('nana-rec-headline');
-        const activelyHearing = (now - recLastHeardUiMs) < 1800 && hasSpoken;
         if (micBarEl) {
           const pct = Math.max(8, Math.min(100, Math.round(rms * 700)));
           micBarEl.style.width = `${pct}%`;
-          micBarEl.style.backgroundColor = (pct >= 18 || activelyHearing) ? '#4ade80' : '#38bdf8';
-        }
-        if (micLblEl) {
-          if (activelyHearing) {
-            micLblEl.textContent = '✅ Voice picked up';
-            micLblEl.style.color = '#4ade80';
-          } else if (hasSpoken) {
-            micLblEl.textContent = 'Listening…';
-            micLblEl.style.color = '#bbf7d0';
-          } else {
-            micLblEl.textContent = 'Waiting for your voice…';
-            micLblEl.style.color = '#7dd3fc';
-          }
+          micBarEl.style.backgroundColor = hasSpoken ? '#4ade80' : '#38bdf8';
         }
 
         const noSpeechElapsedMs = Math.max(0, now - (recNoSpeechStartMs || recStartedAtMs));
@@ -3130,7 +3103,7 @@ window.startNanaVoiceRecording = async () => {
             }
           } else {
             if (hlEl) {
-              hlEl.textContent = activelyHearing ? '✅ Hearing you!' : '🎙️ Listening…';
+              hlEl.textContent = '🎙️ Listening…'; // The same words throughout: changing them while she talks is distracting
               hlEl.style.color = '#4ade80';
             }
             if (autoStatusEl && autoStatusEl.dataset.phase !== 'listening') {
@@ -3145,7 +3118,7 @@ window.startNanaVoiceRecording = async () => {
           }
         } else if (hlEl) {
           if (hasSpoken) {
-            hlEl.textContent = activelyHearing ? '✅ Hearing you!' : '🎙️ Listening…';
+            hlEl.textContent = '🎙️ Listening…';
             hlEl.style.color = '#4ade80';
           } else {
             hlEl.textContent = '🎙️ Speak now';
@@ -3580,6 +3553,7 @@ let screensaverFadeTimer = null;
 let activeScreensaverIntervalMs = 0;
 let activeScreensaverModeSig = '';
 let screensaverPhotos = [];
+let screensaverConsecutiveErrors = 0;
 let screensaverIndex = 0;
 let screensaverDriftToggle = false;
 let lastGoogleAlbumSyncAttemptMs = 0;
